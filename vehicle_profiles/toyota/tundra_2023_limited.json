@@ -1,0 +1,372 @@
+{
+  "car_model": "Toyota: Tundra 2023 Limited CrewMax 4x4",
+  "init": "",
+  "pids": [
+    {
+      "pid": "010C",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;",
+      "parameters": [
+        {
+          "name": "TundraEngineRPM",
+          "expression": "[B3:B4]/4",
+          "unit": "rpm",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "010D",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;",
+      "parameters": [
+        {
+          "name": "TundraVehicleSpeed",
+          "expression": "B3",
+          "unit": "km/h",
+          "class": "speed"
+        }
+      ]
+    },
+    {
+      "pid": "0105",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;",
+      "parameters": [
+        {
+          "name": "TundraCoolantTemp",
+          "expression": "B3-40",
+          "unit": "°C",
+          "class": "temperature"
+        }
+      ]
+    },
+    {
+      "pid": "0104",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;",
+      "parameters": [
+        {
+          "name": "TundraCalculatedEngineLoad",
+          "expression": "B3*100/255",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "0111",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;",
+      "parameters": [
+        {
+          "name": "TundraThrottlePosition",
+          "expression": "B3*100/255",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "012F",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraFuelLevel",
+          "expression": "B3*100/255",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "0133",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraBarometricPressure",
+          "expression": "B3",
+          "unit": "kPa",
+          "class": "pressure"
+        }
+      ]
+    },
+    {
+      "pid": "0142",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraEngineModuleVoltage",
+          "expression": "[B3:B4]*0.001",
+          "unit": "V",
+          "class": "voltage"
+        }
+      ]
+    },
+    {
+      "pid": "0146",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraOutsideAirTemp",
+          "expression": "B3-40",
+          "unit": "°C",
+          "class": "temperature"
+        }
+      ]
+    },
+    {
+      "pid": "0153",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraEVAPAbsolutePressure",
+          "expression": "[B3:B4]*0.005",
+          "unit": "kPa",
+          "class": "pressure"
+        }
+      ]
+    },
+    {
+      "pid": "015C",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraEngineOilTemp",
+          "expression": "B3-40",
+          "unit": "°C",
+          "class": "temperature"
+        }
+      ]
+    },
+    {
+      "pid": "0168",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraIntakeAirTempBank1",
+          "expression": "B5-40",
+          "unit": "°C",
+          "class": "temperature"
+        },
+        {
+          "name": "TundraIntakeAirTempBank2",
+          "expression": "B9-40",
+          "unit": "°C",
+          "class": "temperature"
+        }
+      ]
+    },
+    {
+      "pid": "016D",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraFuelRailPressureA",
+          "expression": "(B7*256+B9)*10",
+          "unit": "kPa",
+          "class": "pressure"
+        },
+        {
+          "name": "TundraFuelRailPressureB",
+          "expression": "[B13:B14]*10",
+          "unit": "kPa",
+          "class": "pressure"
+        }
+      ]
+    },
+    {
+      "pid": "0170",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraBoostAbsolutePressure",
+          "expression": "(B7*256+B9)/32",
+          "unit": "kPa",
+          "class": "pressure"
+        }
+      ]
+    },
+    {
+      "pid": "0177",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraChargeAirCoolerTemp",
+          "expression": "B4-40",
+          "unit": "°C",
+          "class": "temperature"
+        }
+      ]
+    },
+    {
+      "pid": "0106",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraShortTermFuelTrimBank1",
+          "expression": "(B3-128)*100/128",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "0107",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraLongTermFuelTrimBank1",
+          "expression": "(B3-128)*100/128",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "0108",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraShortTermFuelTrimBank2",
+          "expression": "(B3-128)*100/128",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "0109",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraLongTermFuelTrimBank2",
+          "expression": "(B3-128)*100/128",
+          "unit": "%",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "011F",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraEngineRuntime",
+          "expression": "[B3:B4]",
+          "unit": "s",
+          "class": "duration"
+        }
+      ]
+    },
+    {
+      "pid": "0166",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraMassAirFlowSensorA",
+          "expression": "[B4:B5]/32",
+          "unit": "g/s",
+          "class": "none"
+        },
+        {
+          "name": "TundraMassAirFlowSensorB",
+          "expression": "[B6:B7]/32",
+          "unit": "g/s",
+          "class": "none"
+        }
+      ]
+    },
+    {
+      "pid": "01A6",
+      "pid_init": "ATCEA;ATCRA;ATSH7DF;ATCRA7E8;",
+      "parameters": [
+        {
+          "name": "TundraOdometer",
+          "expression": "[B3:B6]*0.1",
+          "unit": "km",
+          "class": "distance"
+        }
+      ]
+    },
+    {
+      "pid": "22101A",
+      "pid_init": "ATSH750;ATCEA40;ATCER40;ATCRA758;",
+      "parameters": [
+        {
+          "name": "TundraDriverDoorLocked",
+          "expression": "1-B5",
+          "unit": "",
+          "class": "none",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "pid": "221019",
+      "pid_init": "ATSH750;ATCEA40;ATCER40;ATCRA758;",
+      "parameters": [
+        {
+          "name": "TundraFrontRightDoorLocked",
+          "expression": "1-B5",
+          "unit": "",
+          "class": "none",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "pid": "22101C",
+      "pid_init": "ATSH750;ATCEA40;ATCER40;ATCRA758;",
+      "parameters": [
+        {
+          "name": "TundraRearLeftDoorLocked",
+          "expression": "1-B5",
+          "unit": "",
+          "class": "none",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "pid": "22101B",
+      "pid_init": "ATSH750;ATCEA40;ATCER40;ATCRA758;",
+      "parameters": [
+        {
+          "name": "TundraRearRightDoorLocked",
+          "expression": "1-B5",
+          "unit": "",
+          "class": "none",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "pid": "2211E5",
+      "pid_init": "ATSH750;ATCEA40;ATCER40;ATCRA758;",
+      "parameters": [
+        {
+          "name": "TundraRearGlassClosed",
+          "expression": "1-B5",
+          "unit": "",
+          "class": "none",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    },
+    {
+      "pid": "221073",
+      "pid_init": "ATSH750;ATCEA40;ATCER40;ATCRA758;",
+      "parameters": [
+        {
+          "name": "TundraHeadlightSwitchOn",
+          "expression": "B5",
+          "unit": "",
+          "class": "none",
+          "min": 0,
+          "max": 1
+        }
+      ]
+    }
+  ]
+}

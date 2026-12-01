@@ -1,0 +1,562 @@
+package main
+
+/*
+#cgo darwin CFLAGS: -fobjc-arc
+#cgo darwin LDFLAGS: -framework AppKit -framework UniformTypeIdentifiers
+#include <stdlib.h>
+#include "ui.h"
+*/
+import "C"
+
+import (
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+	"unsafe"
+
+	"macstream/internal/diag"
+	"macstream/internal/passthru"
+	"macstream/internal/wican"
+)
+
+type action struct {
+	name, driver, path, port, address string
+}
+
+type liveSignal struct {
+	Name, Unit, Reading string
+	History             []float64
+}
+
+type bodyReading struct {
+	Name, Reading string
+}
+
+type evidenceReading struct {
+	Name, Status, Detail string
+}
+
+type viewState struct {
+	Status, Adapter, VIN, Details, ScanTime string
+	LiveError                               string
+	ActiveTestResult                        string
+	Connected, Demo, Busy, Live, WiCAN      bool
+	DemoLampRunning                         bool
+	DemoBlowerLevel                         int
+	Modules                                 []diag.Module
+	Signals                                 []liveSignal
+	Body, Openings                          []bodyReading
+	Evidence                                []evidenceReading
+	EvidenceTime                            string
+	CustomizeReads                          map[string]string
+	MechanicalWindowClose                   *bool
+	DemoSettings                            map[string]int
+	DemoAppliedSetting                      string
+}
+
+var actions = make(chan action, 8)
+
+//go:embed tundra_catalog.json
+var tundraCatalog string
+
+//go:embed tundra_settings.json
+var tundraSettings string
+
+type customizeOption struct {
+	Key         string
+	DID         uint16
+	Choices     []string
+	DemoDefault int
+}
+
+//export macstream_settings
+func macstream_settings() *C.char {
+	return C.CString(tundraSettings)
+}
+
+//export macstream_catalog
+func macstream_catalog() *C.char {
+	return C.CString(tundraCatalog)
+}
+
+//export macstream_action
+func macstream_action(name, driver, path, port, address *C.char) {
+	select {
+	case actions <- action{C.GoString(name), C.GoString(driver), C.GoString(path), C.GoString(port), C.GoString(address)}:
+	default:
+	}
+}
+
+func publish(state viewState) {
+	data, err := json.Marshal(state)
+	if err != nil {
+		return
+	}
+	encoded := C.CString(string(data))
+	C.app_update(encoded)
+	C.free(unsafe.Pointer(encoded))
+}
+
+func init() {
+	runtime.LockOSThread()
+}
+
+func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--read-usb-driver-lock" || os.Args[1] == "--read-usb-door-locks") {
+		if err := readUSBDoorLocks(os.Args[1] == "--read-usb-driver-lock"); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 3 && os.Args[1] == "--observe-usb-can" {
+		seconds, err := strconv.Atoi(os.Args[2])
+		if err != nil || seconds < 1 || seconds > 20 {
+			fmt.Fprintln(os.Stderr, "capture window must be between 1 and 20 seconds")
+			os.Exit(2)
+		}
+		if err := observeUSB(seconds, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	go runDiagnostics()
+	C.app_run()
+}
+
+func readUSBDoorLocks(driverOnly bool) error {
+	bus, err := wican.Open("192.168.82.1")
+	if err != nil {
+		return err
+	}
+	defer bus.Close()
+	doors := []struct {
+		name string
+		id   wican.Door
+	}{
+		{"Driver door", wican.FrontLeftDoor},
+		{"Front-right door", wican.FrontRightDoor},
+		{"Rear-left door", wican.RearLeftDoor},
+		{"Rear-right door", wican.RearRightDoor},
+	}
+	if driverOnly {
+		doors = doors[:1]
+	}
+	for _, door := range doors {
+		locked, err := bus.DoorLocked(door.id)
+		if err != nil {
+			return fmt.Errorf("%s: %w", door.name, err)
+		}
+		position := "unlocked"
+		if locked {
+			position = "locked"
+		}
+		fmt.Println(door.name, position)
+	}
+	return nil
+}
+
+func connect(a action) (diag.Session, string, error) {
+	address := uint32(0x7E0)
+	if a.driver == "wican" {
+		bus, err := wican.Open(a.path)
+		if err != nil {
+			return diag.Session{}, "", err
+		}
+		return diag.Session{Bus: bus, Address: address}, "WiCAN Pro · " + bus.Firmware, nil
+	}
+	kwp := a.driver == "kwp"
+	path := strings.TrimSpace(a.path)
+	label := "J2534 · CAN 500 kbit/s"
+	if kwp {
+		value := strings.TrimPrefix(strings.ToUpper(strings.TrimSpace(a.address)), "0X")
+		parsed, err := strconv.ParseUint(value, 16, 8)
+		if err != nil {
+			return diag.Session{}, "", fmt.Errorf("enter a physical K-line address in hex, for example 19")
+		}
+		address = uint32(parsed)
+		label = fmt.Sprintf("Mini-VCI · K-line ECU 0x%02X", address)
+	}
+	if path == "" {
+		path = localDriver(kwp)
+	}
+	port := strings.TrimSpace(a.port)
+	if kwp && port == "" {
+		matches, _ := filepath.Glob("/dev/cu.usbserial-*")
+		if len(matches) == 1 {
+			port = matches[0]
+		}
+	}
+	bus, err := passthru.Open(path, port, kwp, address)
+	if err != nil {
+		return diag.Session{}, "", err
+	}
+	return diag.Session{Bus: bus, KLine: kwp, Address: address}, label, nil
+}
+
+func localDriver(kwp bool) string {
+	name := "libj2534.dylib"
+	if kwp {
+		name = "libMVCI.dylib"
+	}
+	var paths []string
+	if executable, err := os.Executable(); err == nil && filepath.Base(filepath.Dir(executable)) == "MacOS" {
+		paths = append(paths, filepath.Join(filepath.Dir(executable), "..", "..", "..", "Drivers", name))
+	}
+	paths = append(paths, filepath.Join("/opt/homebrew/lib", name), filepath.Join("/usr/local/lib", name))
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path
+		}
+	}
+	return ""
+}
+
+func runDiagnostics() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	state := viewState{Status: "Disconnected"}
+	var session diag.Session
+	var signals []diag.Signal
+	var demoLampDone <-chan time.Time
+	var options []customizeOption
+	if err := json.Unmarshal([]byte(tundraSettings), &options); err != nil {
+		panic(err)
+	}
+	settings := make(map[string]customizeOption, len(options))
+	demoSettings := make(map[string]int, len(options))
+	for _, option := range options {
+		settings[option.Key] = option
+		demoSettings[option.Key] = option.DemoDefault
+	}
+	ticker := time.NewTicker(950 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case a := <-actions:
+			switch a.name {
+			case "connect", "demo":
+				if state.Connected {
+					continue
+				}
+				state = viewState{Status: "Connecting…", Busy: true}
+				publish(state)
+				var err error
+				if a.name == "demo" {
+					session = diag.Session{Bus: diag.Demo{Start: time.Now()}, Address: 0x7E0}
+					state.Demo, state.Adapter = true, "Simulated Toyota · CAN"
+					state.DemoSettings = demoSettings
+					state.Body = []bodyReading{
+						{"Front left door lock", "Locked"}, {"Front right door lock", "Unlocked"},
+						{"Rear left door lock", "Locked"}, {"Rear right door lock", "Locked"},
+						{"Power rear glass", "Fully closed"}, {"Manual HEAD selected", "Not selected"},
+					}
+				} else {
+					session, state.Adapter, err = connect(a)
+				}
+				state.Busy = false
+				if err != nil {
+					state.Status, state.Details = "Connection failed", err.Error()
+					break
+				}
+				state.Status, state.Connected = "Connected", true
+				state.WiCAN = a.name == "connect" && a.driver == "wican"
+				if !state.WiCAN {
+					signals = loadSignals(session, &state)
+					if state.LiveError != "" {
+						state.Status, state.Details = "Adapter connected", state.LiveError
+					}
+					if !session.KLine {
+						state.VIN, _ = session.VIN()
+					}
+				}
+			case "scan":
+				if !state.Connected {
+					continue
+				}
+				state.Busy, state.Live, state.Modules, state.ScanTime = true, false, nil, ""
+				publish(state)
+				if state.WiCAN && state.VIN == "" {
+					state.VIN, _ = session.VIN()
+				}
+				session.Scan(func(module diag.Module) {
+					state.Modules = append(state.Modules, module)
+					publish(state)
+				})
+				state.Busy, state.ScanTime = false, time.Now().Format(time.RFC3339)
+			case "live":
+				if state.Connected && state.WiCAN && len(signals) == 0 {
+					state.Busy = true
+					publish(state)
+					signals = loadSignals(session, &state)
+					state.Busy = false
+				}
+				state.Live = state.Connected && len(signals) > 0 && !state.Live
+				if state.Live {
+					sample(session, signals, state.Signals)
+				}
+			case "read-body":
+				bus, ok := session.Bus.(*wican.Client)
+				if !ok {
+					continue
+				}
+				state.Busy, state.Body = true, nil
+				publish(state)
+				state.Body = readMainBody(bus)
+				state.Busy = false
+			case "read-openings":
+				bus, ok := session.Bus.(*wican.Client)
+				if !ok {
+					continue
+				}
+				state.Busy, state.Openings = true, nil
+				publish(state)
+				state.Openings = probeOpenings(bus)
+				state.Busy = false
+			case "read-evidence":
+				bus, ok := session.Bus.(*wican.Client)
+				if !ok {
+					continue
+				}
+				state.Busy, state.Evidence, state.EvidenceTime = true, nil, ""
+				publish(state)
+				state.Evidence = readControlEvidence(bus)
+				state.EvidenceTime = time.Now().Format(time.RFC3339)
+				state.Busy = false
+			case "demo-lamp-start", "demo-lamp-stop":
+				if !state.Connected || !state.Demo {
+					continue
+				}
+				if a.name == "demo-lamp-stop" {
+					demoLampDone = nil
+					state.DemoLampRunning, state.ActiveTestResult = false, "PASS"
+				} else if !state.DemoLampRunning {
+					demoLampDone = time.After(3 * time.Second)
+					state.DemoLampRunning, state.ActiveTestResult = true, "ON"
+				}
+			case "demo-blower":
+				if !state.Connected || !state.Demo {
+					continue
+				}
+				level, err := strconv.Atoi(a.address)
+				if err == nil && level >= 0 && level <= 31 {
+					state.DemoBlowerLevel = level
+				}
+			case "apply-demo-setting":
+				if !state.Connected || !state.Demo {
+					continue
+				}
+				key, selection, ok := strings.Cut(a.address, ":")
+				option := settings[key]
+				index, err := strconv.Atoi(selection)
+				if ok && err == nil && index >= 0 && index < len(option.Choices) {
+					demoSettings[key] = index
+					state.DemoAppliedSetting = key
+				}
+			case "apply-mechanical-window-close":
+				bus, ok := session.Bus.(*wican.Client)
+				if !ok || state.MechanicalWindowClose == nil || (a.address != "0" && a.address != "1") {
+					continue
+				}
+				const key = "mechanical-window-close"
+				enabled := a.address == "1"
+				state.Busy, state.MechanicalWindowClose = true, nil
+				state.CustomizeReads[key] = "Applying and reading back…"
+				publish(state)
+				if err := bus.SetMechanicalWindowClose(enabled); err != nil {
+					state.CustomizeReads[key] = err.Error()
+				} else {
+					state.MechanicalWindowClose = &enabled
+					state.CustomizeReads[key] = "Saved and verified on the truck."
+				}
+				state.Busy = false
+			case "read-setting":
+				bus, ok := session.Bus.(*wican.Client)
+				option := settings[a.address]
+				if !ok || option.DID == 0 {
+					continue
+				}
+				if state.CustomizeReads == nil {
+					state.CustomizeReads = make(map[string]string)
+				}
+				state.Busy, state.CustomizeReads[option.Key] = true, "Reading…"
+				if option.DID == wican.MechanicalWindowCloseID {
+					state.MechanicalWindowClose = nil
+					publish(state)
+					enabled, err := bus.ReadMechanicalWindowClose()
+					state.CustomizeReads[option.Key] = ""
+					if err != nil {
+						state.CustomizeReads[option.Key] = "Read unavailable. " + err.Error()
+					} else {
+						state.MechanicalWindowClose = &enabled
+					}
+					state.Busy = false
+					break
+				}
+				publish(state)
+				data, err := bus.ReadCustomizeRecord(option.DID)
+				if err != nil {
+					state.CustomizeReads[option.Key] = "Read unavailable. " + err.Error()
+				} else {
+					state.CustomizeReads[option.Key] = fmt.Sprintf("Raw record: % X", data)
+				}
+				state.Busy = false
+			case "disconnect":
+				if session.Bus != nil {
+					session.Bus.Close()
+					session, signals = diag.Session{}, nil
+				}
+				state.Status, state.Connected, state.Live = "Disconnected", false, false
+				state.Signals, state.Details, state.LiveError = nil, "", ""
+				state.Body, state.Openings = nil, nil
+				state.Evidence, state.EvidenceTime = nil, ""
+				state.CustomizeReads, state.DemoSettings = nil, nil
+				state.MechanicalWindowClose = nil
+				state.DemoAppliedSetting, state.ActiveTestResult = "", ""
+				state.DemoLampRunning = false
+				demoLampDone = nil
+			case "quit":
+				if session.Bus != nil {
+					session.Bus.Close()
+				}
+				C.app_finish()
+				return
+			}
+			publish(state)
+		case <-demoLampDone:
+			demoLampDone = nil
+			state.DemoLampRunning, state.ActiveTestResult = false, "PASS"
+			publish(state)
+		case <-ticker.C:
+			if state.Live {
+				sample(session, signals, state.Signals)
+				publish(state)
+			}
+		}
+	}
+}
+
+func readControlEvidence(bus *wican.Client) []evidenceReading {
+	labels := map[uint16]string{
+		uint16(wican.FrontLeftDoor): "Driver lock reference",
+		0xF181:                      "Application software identification",
+		0xF186:                      "Active diagnostic session",
+		0x2820:                      "Interior lamps",
+		0x221B:                      "Interior lights on unlock",
+	}
+	var evidence []evidenceReading
+	for _, record := range bus.MainBodyEvidence() {
+		row := evidenceReading{Name: fmt.Sprintf("%s · 0x%04X", labels[record.ID], record.ID)}
+		var code wican.MainBodyNRC
+		switch {
+		case record.Err == nil:
+			row.Status = "READ OK"
+			row.Detail = fmt.Sprintf("Data length %d · % X", len(record.Data), record.Data)
+		case errors.As(record.Err, &code):
+			row.Status = fmt.Sprintf("NRC 0x%02X", byte(code))
+			row.Detail = record.Err.Error()
+		case errors.Is(record.Err, wican.ErrMainBodySegmented):
+			row.Status, row.Detail = "SEGMENTED", "First frame received. Full record length is unknown."
+		default:
+			row.Status, row.Detail = "UNAVAILABLE", record.Err.Error()
+		}
+		evidence = append(evidence, row)
+	}
+	return evidence
+}
+
+func probeOpenings(bus *wican.Client) []bodyReading {
+	sensors := []struct {
+		name string
+		id   wican.OpeningSensor
+	}{
+		{"Front left door ajar", wican.FrontLeftAjar},
+		{"Front right door ajar", wican.FrontRightAjar},
+		{"Rear left door ajar", wican.RearLeftAjar},
+		{"Rear right door ajar", wican.RearRightAjar},
+		{"Hood ajar", wican.HoodAjar},
+		{"Tailgate ajar", wican.TailgateAjar},
+		{"Tailgate lock", wican.TailgateLock},
+	}
+	readings := make([]bodyReading, 0, len(sensors))
+	for _, sensor := range sensors {
+		value, err := bus.OpeningValue(sensor.id)
+		reading := "Unavailable"
+		if err == nil {
+			reading = fmt.Sprintf("Raw 0x%02X", value)
+		}
+		readings = append(readings, bodyReading{Name: sensor.name, Reading: reading})
+	}
+	return readings
+}
+
+func readMainBody(bus *wican.Client) []bodyReading {
+	var readings []bodyReading
+	add := func(name, on, off string, value bool, err error) {
+		reading := off
+		if err != nil {
+			reading = "Unavailable"
+		} else if value {
+			reading = on
+		}
+		readings = append(readings, bodyReading{Name: name, Reading: reading})
+	}
+	doors := []struct {
+		name string
+		door wican.Door
+	}{
+		{"Front left door lock", wican.FrontLeftDoor},
+		{"Front right door lock", wican.FrontRightDoor},
+		{"Rear left door lock", wican.RearLeftDoor},
+		{"Rear right door lock", wican.RearRightDoor},
+	}
+	for _, door := range doors {
+		value, err := bus.DoorLocked(door.door)
+		add(door.name, "Locked", "Unlocked", value, err)
+	}
+	value, err := bus.RearGlassClosed()
+	add("Power rear glass", "Fully closed", "Open", value, err)
+	value, err = bus.ManualHeadlightsSelected()
+	add("Manual HEAD selected", "Selected", "Not selected", value, err)
+	return readings
+}
+
+func loadSignals(session diag.Session, state *viewState) []diag.Signal {
+	signals, err := session.SupportedSignals()
+	state.Signals, state.LiveError = nil, ""
+	if err != nil {
+		state.LiveError = "Powertrain ECU: " + err.Error()
+		return nil
+	}
+	if len(signals) == 0 {
+		state.LiveError = "The ECU did not advertise any of the live readings MacStream supports."
+	}
+	for _, signal := range signals {
+		state.Signals = append(state.Signals, liveSignal{Name: signal.Name, Unit: signal.Unit, Reading: "—"})
+	}
+	return signals
+}
+
+func sample(session diag.Session, signals []diag.Signal, rows []liveSignal) {
+	for i, signal := range signals {
+		value, err := session.ReadSignal(signal)
+		if err != nil {
+			rows[i].Reading = "Unavailable"
+			rows[i].History = nil
+			continue
+		}
+		rows[i].Reading = fmt.Sprintf("%.1f", value)
+		rows[i].History = append(rows[i].History, value)
+		if len(rows[i].History) > 60 {
+			rows[i].History = rows[i].History[len(rows[i].History)-60:]
+		}
+	}
+}

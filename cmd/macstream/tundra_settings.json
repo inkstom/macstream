@@ -1,0 +1,52 @@
+[
+  {
+    "key":"interior-unlock","group":"Lighting","title":"Cabin lights on unlock",
+    "description":"Turn on the cabin lamps when the doors are unlocked and the roof console is in DOOR mode.",
+    "did":8731,"choices":["Off","On"],"demoDefault":1
+  },
+  {
+    "key":"clearance-unlock","group":"Lighting","title":"Parking lights on unlock",
+    "description":"Turn on the exterior clearance lights after a supported unlock operation.",
+    "did":8821,"choices":["Off","On"],"demoDefault":1
+  },
+  {
+    "key":"headlight-delay","group":"Lighting","title":"Extended headlight lighting",
+    "description":"Adjust how long the headlights stay lit after the extended lighting function is triggered.",
+    "did":8822,"choices":["30 seconds","60 seconds","90 seconds","120 seconds"],"demoDefault":0
+  },
+  {
+    "key":"profile-light-timer","group":"Lighting","title":"Cabin light timer by driver",
+    "description":"Adjust the timer tied to a driver profile. This record has separate fields for multiple profiles.",
+    "did":8976,"choices":["Normal","Short","Long"],"demoDefault":0
+  },
+  {
+    "key":"lane-change-flashes","group":"Lighting","title":"Lane-change flashes",
+    "description":"Choose how many times the signals blink after a light tap of the turn signal lever.",
+    "reference":"Combination Meter · 0x2042 / 0x2045","choices":["Off","3 flashes","4 flashes","5 flashes","6 flashes","7 flashes"],"demoDefault":1
+  },
+  {
+    "key":"mirror-fold","group":"Doors and glass","title":"Automatic mirror folding",
+    "description":"Choose when power-folding mirrors fold or unfold on a truck equipped with that option.",
+    "did":8885,"choices":["With door locks","With ignition","Off"],"demoDefault":0
+  },
+  {
+    "key":"remote-window-open","group":"Doors and glass","title":"Window opening from the fob",
+    "description":"Enable the factory long-press window and moonroof opening feature where supported.",
+    "did":8781,"choices":["Off","On"],"demoDefault":0
+  },
+  {
+    "key":"remote-window-close","group":"Doors and glass","title":"Window closing from the fob",
+    "description":"Diagnostic check for a fob-close setting. Toyota's U.S. manual documents fob opening and closing via the metal key in the driver's door.",
+    "did":8780,"choices":["Off","On"],"demoDefault":0
+  },
+  {
+    "key":"mechanical-window-close","group":"Doors and glass","title":"Window closing from the metal key",
+    "description":"Close the power windows by turning and holding the metal key in the driver's door lock.",
+    "did":8778,"choices":["Off","On"],"demoDefault":0
+  },
+  {
+    "key":"defrost-blower","group":"Climate","title":"Defrost blower boost",
+    "description":"Allow the blower to increase automatically when the windshield defrost mode is selected.",
+    "reference":"A/C ECU · 0x2003 candidate","choices":["Off","On"],"demoDefault":1
+  }
+]

@@ -1,0 +1,365 @@
+input_number:
+  tundra_last_oil_change_mileage:
+    name: Tundra last oil change mileage
+    min: 0
+    max: 1000000
+    step: 1
+    mode: box
+    unit_of_measurement: mi
+  tundra_oil_change_interval:
+    name: Tundra oil change interval
+    min: 0
+    max: 50000
+    step: 1
+    mode: box
+    unit_of_measurement: mi
+  tundra_next_service_mileage:
+    name: Tundra next service mileage
+    min: 0
+    max: 1000000
+    step: 1
+    mode: box
+    unit_of_measurement: mi
+  tundra_typical_full_tank_range:
+    name: Tundra typical full tank range
+    min: 0
+    max: 1500
+    step: 1
+    mode: box
+    unit_of_measurement: mi
+
+input_text:
+  tundra_service_contact:
+    name: Tundra service phone or booking URL
+  tundra_home_source:
+    name: Tundra home presence entity ID
+  tundra_rear_window_source:
+    name: Tundra live rear window entity ID
+  tundra_door_ajar_source:
+    name: Tundra live door ajar entity ID
+
+script:
+  tundra_record_readings:
+    alias: Tundra record readings
+    mode: queued
+    max: 10
+    fields:
+      odometer_mi:
+        name: Odometer (mi)
+        selector:
+          number: {min: 1, max: 1000000, mode: box}
+      fuel_percent:
+        name: Fuel level (%)
+        selector:
+          number: {min: 0, max: 100, step: 0.1, mode: box}
+      range_mi:
+        name: Remaining range (mi)
+        selector:
+          number: {min: 0, max: 1500, mode: box}
+    sequence:
+      - variables:
+          recorded_at: "{{ now().isoformat() }}"
+          readings:
+            - {kind: odometer, value: "{{ odometer_mi | default(none) }}", min: 1, max: 1000000}
+            - {kind: fuel, value: "{{ fuel_percent | default(none) }}", min: 0, max: 100}
+            - {kind: range, value: "{{ range_mi | default(none) }}", min: 0, max: 1500}
+      - condition: template
+        value_template: >
+          {% set validation = namespace(valid=false) %}
+          {% for reading in readings if reading.value is not none %}
+            {% set validation.valid = reading.value is not boolean and is_number(reading.value)
+                and reading.min <= reading.value | float <= reading.max %}
+            {% if not validation.valid %}{% break %}{% endif %}
+          {% endfor %}
+          {{ validation.valid }}
+      - repeat:
+          for_each: "{{ readings | rejectattr('value', 'none') | list }}"
+          sequence:
+            - event: tundra_reading_recorded
+              event_data:
+                kind: "{{ repeat.item.kind }}"
+                value: "{{ repeat.item.value | float }}"
+                recorded_at: "{{ recorded_at }}"
+
+template:
+  - triggers:
+      - trigger: event
+        event_type: tundra_reading_recorded
+        event_data: {kind: odometer}
+    sensor:
+      - name: Tundra odometer
+        unique_id: tundra_odometer
+        unit_of_measurement: mi
+        state: "{{ trigger.event.data.value }}"
+        attributes:
+          recorded_at: "{{ trigger.event.data.recorded_at }}"
+  - triggers:
+      - trigger: event
+        event_type: tundra_reading_recorded
+        event_data: {kind: fuel}
+    sensor:
+      - name: Tundra last fuel level
+        unique_id: tundra_last_fuel_level
+        unit_of_measurement: "%"
+        state: "{{ trigger.event.data.value }}"
+        attributes:
+          recorded_at: "{{ trigger.event.data.recorded_at }}"
+  - triggers:
+      - trigger: event
+        event_type: tundra_reading_recorded
+        event_data: {kind: range}
+    sensor:
+      - name: Tundra last driving range
+        unique_id: tundra_last_driving_range
+        unit_of_measurement: mi
+        state: "{{ trigger.event.data.value }}"
+        attributes:
+          recorded_at: "{{ trigger.event.data.recorded_at }}"
+  - triggers:
+      - trigger: time
+        at: "03:05:00"
+    sensor:
+      - name: Tundra daily odometer
+        unique_id: tundra_daily_odometer
+        unit_of_measurement: mi
+        availability: "{{ is_number(states('sensor.tundra_odometer')) }}"
+        state: "{{ states('sensor.tundra_odometer') }}"
+        attributes:
+          sampled_on: "{{ now().date().isoformat() }}"
+  - sensor:
+      - name: Tundra status
+        unique_id: tundra_status
+        icon: mdi:car-pickup
+        state: >
+          {{ {'on': 'Home', 'off': 'Away'}.get(states('binary_sensor.tundra_home'), 'Presence unknown') }}
+        attributes:
+          odometer_mi: "{{ states('sensor.tundra_odometer') | float(none) }}"
+          odometer_recorded_at: "{{ state_attr('sensor.tundra_odometer', 'recorded_at') }}"
+          fuel_percent: "{{ states('sensor.tundra_last_fuel_level') | float(none) }}"
+          fuel_recorded_at: "{{ state_attr('sensor.tundra_last_fuel_level', 'recorded_at') }}"
+          estimated_range_mi: "{{ states('sensor.tundra_range_for_estimate') | float(none) }}"
+          estimated_driving_days: "{{ states('sensor.tundra_estimated_days_of_driving_range') | float(none) }}"
+          miles_until_oil_change: "{{ states('sensor.tundra_miles_until_oil_change') | int(none) }}"
+          miles_until_service: "{{ states('sensor.tundra_miles_until_service') | int(none) }}"
+          rear_window: >
+            {{ {'on': 'open', 'off': 'closed'}.get(states('binary_sensor.tundra_rear_window_open'), 'unknown') }}
+          door_ajar: >
+            {{ {'on': 'ajar', 'off': 'closed'}.get(states('binary_sensor.tundra_door_ajar'), 'unknown') }}
+      - name: Tundra miles until oil change
+        unique_id: tundra_miles_until_oil_change
+        unit_of_measurement: mi
+        availability: >
+          {% set current = states('sensor.tundra_odometer') | float(0) %}
+          {% set last_oil = states('input_number.tundra_last_oil_change_mileage') | float(0) %}
+          {{ 0 < last_oil <= current and states('input_number.tundra_oil_change_interval') | float(0) > 0 }}
+        state: >
+          {{ (states('input_number.tundra_last_oil_change_mileage') | float(0)
+              + states('input_number.tundra_oil_change_interval') | float(0)
+              - states('sensor.tundra_odometer') | float(0)) | round(0) }}
+      - name: Tundra miles until service
+        unique_id: tundra_miles_until_service
+        unit_of_measurement: mi
+        availability: >
+          {{ is_number(states('sensor.tundra_odometer'))
+             and states('input_number.tundra_next_service_mileage') | float(0) > 0 }}
+        state: >
+          {{ (states('input_number.tundra_next_service_mileage') | float(0)
+              - states('sensor.tundra_odometer') | float(0)) | round(0) }}
+      - name: Tundra estimated days of driving range
+        unique_id: tundra_estimated_days_of_driving_range
+        unit_of_measurement: d
+        availability: >
+          {% set rate = states('sensor.tundra_odometer_rate') | float(0) %}
+          {{ is_number(states('sensor.tundra_range_for_estimate')) and rate > 0
+             and state_attr('sensor.tundra_odometer_rate', 'age_coverage_ratio') | float(0) >= 0.5 }}
+        state: >
+          {% set rate = states('sensor.tundra_odometer_rate') | float(0) %}
+          {{ (states('sensor.tundra_range_for_estimate') | float(0) / (86400 * rate)) | round(1)
+             if rate > 0 else none }}
+      - name: Tundra range for estimate
+        unique_id: tundra_range_for_estimate
+        unit_of_measurement: mi
+        state: >
+          {% set range_mi = states('sensor.tundra_last_driving_range') %}
+          {% set fuel = states('sensor.tundra_last_fuel_level') %}
+          {% set full = states('input_number.tundra_typical_full_tank_range') | float(0) %}
+          {% set range_at = as_timestamp(state_attr('sensor.tundra_last_driving_range', 'recorded_at'), 0) %}
+          {% set fuel_at = as_timestamp(state_attr('sensor.tundra_last_fuel_level', 'recorded_at'), 0) %}
+          {% set now_at = as_timestamp(now()) %}
+          {% if is_number(range_mi) and range_at >= fuel_at and 0 <= now_at - range_at <= 604800 %}
+            {{ range_mi }}
+          {% elif full > 0 and is_number(fuel) and 0 <= now_at - fuel_at <= 604800 %}
+            {{ (full * (fuel | float) / 100) | round(1) }}
+          {% else %}
+            {{ none }}
+          {% endif %}
+    binary_sensor:
+      - name: Tundra home
+        unique_id: tundra_home
+        device_class: presence
+        availability: >
+          {% set source = states('input_text.tundra_home_source') %}
+          {{ source is match('^(binary_sensor|device_tracker)\\.[a-z0-9_]+$')
+             and states(source) in ['on', 'off', 'home', 'not_home'] }}
+        state: "{{ states(states('input_text.tundra_home_source')) in ['on', 'home'] }}"
+      - name: Tundra rear window open
+        unique_id: tundra_rear_window_open
+        device_class: window
+        availability: >
+          {% set source = states('input_text.tundra_rear_window_source') %}
+          {{ is_state('binary_sensor.tundra_home', 'on')
+             and source is match('^binary_sensor\\.[a-z0-9_]+$') and states(source) in ['on', 'off'] }}
+        state: "{{ is_state(states('input_text.tundra_rear_window_source'), 'on') }}"
+      - name: Tundra door ajar
+        unique_id: tundra_door_ajar
+        device_class: door
+        availability: >
+          {% set source = states('input_text.tundra_door_ajar_source') %}
+          {{ is_state('binary_sensor.tundra_home', 'on')
+             and source is match('^binary_sensor\\.[a-z0-9_]+$') and states(source) in ['on', 'off'] }}
+        state: "{{ is_state(states('input_text.tundra_door_ajar_source'), 'on') }}"
+      - name: Tundra fuel low
+        unique_id: tundra_fuel_low
+        availability: >
+          {% set recorded_at = as_timestamp(state_attr('sensor.tundra_last_fuel_level', 'recorded_at'), 0) %}
+          {{ is_number(states('sensor.tundra_last_fuel_level'))
+             and 0 <= as_timestamp(now()) - recorded_at <= 604800 }}
+        state: "{{ states('sensor.tundra_last_fuel_level') | float(100) <= 15 }}"
+
+sensor:
+  - platform: statistics
+    name: Tundra odometer rate
+    unique_id: tundra_odometer_rate
+    entity_id: sensor.tundra_daily_odometer
+    state_characteristic: change_second
+    precision: 8
+    max_age:
+      days: 14
+
+automation:
+  - id: tundra_record_wican_readings
+    alias: Tundra record WiCAN mileage and fuel
+    mode: queued
+    triggers:
+      - trigger: state
+        entity_id: sensor.garage_2023_tundra_wican_pro_tundraodometer
+        to: null
+        id: odometer
+      - trigger: state
+        entity_id: sensor.garage_2023_tundra_wican_pro_tundrafuellevel
+        to: null
+        id: fuel
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.garage_2023_tundra_wican_pro_ecu_status
+        state: "on"
+      - condition: template
+        value_template: >
+          {{ trigger.from_state is not none and trigger.to_state is not none
+             and is_number(trigger.to_state.state)
+             and not trigger.to_state.attributes.get('wican_data_stale', false) }}
+    actions:
+      - variables:
+          reading: "{{ trigger.to_state.state | float }}"
+          unit: "{{ trigger.to_state.attributes.get('unit_of_measurement') or 'km' }}"
+          odometer_mi: "{{ (reading / 1.609344 if unit == 'km' else reading) | round(1) }}"
+      - choose:
+          - conditions: >
+              {{ trigger.id == 'odometer' and unit in ['km', 'mi']
+                 and odometer_mi >= states('sensor.tundra_odometer') | float(0) }}
+            sequence:
+              - action: script.tundra_record_readings
+                data:
+                  odometer_mi: "{{ odometer_mi }}"
+          - conditions: "{{ trigger.id == 'fuel' }}"
+            sequence:
+              - action: script.tundra_record_readings
+                data:
+                  fuel_percent: "{{ reading | round(1) }}"
+
+  - id: tundra_maintenance_reminders
+    alias: Tundra maintenance and fuel reminders
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - sensor.tundra_miles_until_oil_change
+          - sensor.tundra_miles_until_service
+          - input_text.tundra_service_contact
+          - binary_sensor.tundra_fuel_low
+          - sensor.tundra_last_fuel_level
+          - sensor.tundra_estimated_days_of_driving_range
+        to: null
+    actions:
+      - variables:
+          oil: "{{ states('sensor.tundra_miles_until_oil_change') | int(501) }}"
+          service: "{{ states('sensor.tundra_miles_until_service') | int(501) }}"
+          contact: "{{ states('input_text.tundra_service_contact') | trim }}"
+          fuel_low: "{{ is_state('binary_sensor.tundra_fuel_low', 'on') }}"
+          days: "{{ states('sensor.tundra_estimated_days_of_driving_range') }}"
+      - if:
+          - "{{ oil <= 500 or service <= 500 or fuel_low }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: tundra_maintenance
+              title: Tundra maintenance and fuel
+              message: |-
+                {% if oil <= 500 %}
+                - Oil change {{ 'due in ' ~ oil ~ ' mi' if oil > 0 else 'due now' if oil == 0 else (-oil) ~ ' mi overdue' }}.
+                {% endif %}
+                {% if service <= 500 %}
+                - Service {{ 'due in ' ~ service ~ ' mi' if service > 0 else 'due now' if service == 0 else (-service) ~ ' mi overdue' }}.
+                {% endif %}
+                {% if (oil <= 500 or service <= 500) and contact not in ['', 'unknown', 'unavailable'] %}
+                - Service contact {{ contact }}.
+                {% endif %}
+                {% if fuel_low %}
+                - Last fuel reading {{ states('sensor.tundra_last_fuel_level') }}%{% if is_number(days) %}, about {{ days }} days of typical driving remaining{% endif %}.
+                {% endif %}
+        else:
+          - action: persistent_notification.dismiss
+            data: {notification_id: tundra_maintenance}
+  - id: tundra_evening_check
+    alias: Tundra 6:30 PM parked check
+    mode: restart
+    triggers:
+      - trigger: time
+        at: "18:30:00"
+        id: evening
+      - trigger: state
+        entity_id:
+          - binary_sensor.tundra_home
+          - binary_sensor.tundra_rear_window_open
+          - binary_sensor.tundra_door_ajar
+        to: null
+        id: changed
+    actions:
+      - variables:
+          home: "{{ is_state('binary_sensor.tundra_home', 'on') }}"
+          window_open: "{{ is_state('binary_sensor.tundra_rear_window_open', 'on') }}"
+          door_open: "{{ is_state('binary_sensor.tundra_door_ajar', 'on') }}"
+          window_resolved: >
+            {{ is_state('binary_sensor.tundra_rear_window_open', 'off') or
+               states('input_text.tundra_rear_window_source') | trim in ['', 'unknown', 'unavailable'] }}
+          door_resolved: >
+            {{ is_state('binary_sensor.tundra_door_ajar', 'off') or
+               states('input_text.tundra_door_ajar_source') | trim in ['', 'unknown', 'unavailable'] }}
+      - choose:
+          - conditions: "{{ trigger.id | default('evening') == 'evening' and home and (window_open or door_open) }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  notification_id: tundra_parked_open
+                  title: Tundra needs a check
+                  message: >
+                    {% if window_open %}Rear window is open. {% endif %}
+                    {% if door_open %}A door is ajar.{% endif %}
+          - conditions: >
+              {{ is_state('binary_sensor.tundra_home', 'off') or
+                 (home and window_resolved and door_resolved) }}
+            sequence:
+              - action: persistent_notification.dismiss
+                data: {notification_id: tundra_parked_open}
