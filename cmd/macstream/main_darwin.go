@@ -22,6 +22,7 @@ import (
 	"unsafe"
 
 	"macstream/internal/diag"
+	"macstream/internal/elm327"
 	"macstream/internal/passthru"
 	"macstream/internal/wican"
 )
@@ -172,6 +173,17 @@ func connect(a action) (diag.Session, string, error) {
 			return diag.Session{}, "", err
 		}
 		return diag.Session{Bus: bus, Address: address}, "WiCAN Pro · " + bus.Firmware, nil
+	}
+	if a.driver == "elm" {
+		transport, name, err := openBLE(strings.TrimSpace(a.path))
+		if err != nil {
+			return diag.Session{}, "", err
+		}
+		bus, err := elm327.Open(transport)
+		if err != nil {
+			return diag.Session{}, "", err
+		}
+		return diag.Session{Bus: bus, Address: address}, name + " · " + bus.Version + " · Bluetooth LE", nil
 	}
 	kwp := a.driver == "kwp"
 	path := strings.TrimSpace(a.path)

@@ -332,10 +332,11 @@ static Dashboard *dashboard;
     self.vehicleInfo.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
     self.details = Note(@"");
     self.driver = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [self.driver addItemsWithTitles:@[@"WiCAN Pro · Local network", @"J2534 · OpenPort 2.0 / CAN", @"Mini-VCI · libMVCI / K-line"]];
+    [self.driver addItemsWithTitles:@[@"WiCAN Pro · Local network", @"J2534 · OpenPort 2.0 / CAN", @"Mini-VCI · libMVCI / K-line", @"Veepeak OBDCheck BLE · Bluetooth LE"]];
     self.driver.itemArray[0].representedObject = @"wican";
     self.driver.itemArray[1].representedObject = @"can";
     self.driver.itemArray[2].representedObject = @"kwp";
+    self.driver.itemArray[3].representedObject = @"elm";
     NSString *savedDriver = [settings stringForKey:@"Driver"];
     if (!savedDriver && [settings objectForKey:@"KLine"]) {
         savedDriver = [settings boolForKey:@"KLine"] ? @"kwp" : @"can";
@@ -378,17 +379,19 @@ static Dashboard *dashboard;
     NSString *driver = self.driver.selectedItem.representedObject;
     if ([driver isEqualToString:@"wican"]) return @"WiCANHost";
     if ([driver isEqualToString:@"kwp"]) return @"KWPPath";
+    if ([driver isEqualToString:@"elm"]) return @"ELMName";
     return @"CANPath";
 }
 
 - (void)driverChanged:(id)sender {
     NSString *driver = self.driver.selectedItem.representedObject;
-    BOOL kwp = [driver isEqualToString:@"kwp"], network = [driver isEqualToString:@"wican"];
+    BOOL kwp = [driver isEqualToString:@"kwp"], network = [driver isEqualToString:@"wican"], ble = [driver isEqualToString:@"elm"];
     self.kwpFields.hidden = !kwp;
-    self.choose.hidden = network;
-    [self.path setAccessibilityLabel:network ? @"WiCAN address" : @"Driver library path"];
+    self.choose.hidden = network || ble;
+    [self.path setAccessibilityLabel:network ? @"WiCAN address" : (ble ? @"Bluetooth adapter name" : @"Driver library path")];
     self.path.placeholderString = network ? @"WiCAN hostname or IP address" :
-        (kwp ? @"Auto-detect libMVCI.dylib" : @"Auto-detect libj2534.dylib");
+        (ble ? @"Adapter name (blank finds Veepeak, OBD or ELM devices)" :
+        (kwp ? @"Auto-detect libMVCI.dylib" : @"Auto-detect libj2534.dylib"));
     self.path.stringValue = [NSUserDefaults.standardUserDefaults stringForKey:[self addressPreference]] ?: @"";
     [self updateOverview];
 }
@@ -468,6 +471,8 @@ static Dashboard *dashboard;
             details = @"Use your WiCAN Pro v6 local address over Wi-Fi or USB. Connect checks the adapter. Scan Modules and Start Live Data read the truck.";
         } else if ([driver isEqualToString:@"kwp"]) {
             details = @"Mini-VCI uses ISO 14230 K-line. Enter the physical address for your vehicle’s ECU. Coverage depends on the selected ECU.";
+        } else if ([driver isEqualToString:@"elm"]) {
+            details = @"Veepeak OBDCheck BLE or another ELM327 Bluetooth LE adapter. Don't pair it in System Settings, and close other OBD apps. Reads VIN, trouble codes and live OBD-II data over CAN 500 kbit/s.";
         } else {
             details = @"Use the openport-j2534 macOS driver. The Toyota CAN profile uses 11-bit addressing at 500 kbit/s.";
         }

@@ -16,6 +16,8 @@
     <string>0.1.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>MacStream connects to Bluetooth LE OBD-II adapters such as the Veepeak OBDCheck BLE.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>

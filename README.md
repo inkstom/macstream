@@ -22,6 +22,10 @@ On the 2023 Tundra, open **Tundra → Data List → Read Main Body** for a snaps
 
 To change **Window closing from the metal key**, put the truck in Park with the engine off and ignition on. In **Tundra → Customize**, select that setting, click **Read Current Value**, choose **On** or **Off**, and click **Apply to Truck**. MacStream reads the setting back before reporting success. With the ignition off and the windows clear, turn and hold the metal key toward Lock in the driver's door to check the behavior. [2023 Tundra owner's manual](https://cdn.dealereprocess.org/cdn/servicemanuals/toyota/2023-tundra.pdf#page=162)
 
+### Veepeak OBDCheck BLE (Bluetooth LE)
+
+Select **Veepeak OBDCheck BLE · Bluetooth LE**. Leave the name field blank to pick the strongest nearby device named like Veepeak, OBD or ELM, or type part of its Bluetooth name. Don't pair it in System Settings, and close other OBD apps first, since it takes one connection at a time. macOS asks for Bluetooth permission on the first **Connect**. MacStream sets the adapter to ISO 15765-4 CAN at 500 kbit/s with headers on and reassembles multi-frame replies itself, so the VIN, **Scan Modules** and **Live Data** use the same requests as the USB drivers. Requests are limited to read services. The Tundra Main Body reads, Probe Openings and Customize stay WiCAN-only. [ELM327 command reference](https://www.elmelectronics.com/wp-content/uploads/2017/01/ELM327DS.pdf)
+
 ### Native USB J2534 drivers
 
 | Interface | Native driver | Coverage |
