@@ -43,3 +43,30 @@ func TestIncompleteResponsesAreNotReportedAsNoCodes(t *testing.T) {
 		t.Fatalf("K-line codes = %+v, %v", codes, err)
 	}
 }
+
+func TestCodeDetails(t *testing.T) {
+	for code, want := range map[string]string{
+		"P0420": "Powertrain · SAE generic · auxiliary emission controls",
+		"P0301": "Powertrain · SAE generic · ignition system or misfire",
+		"P1604": "Powertrain · manufacturer specific",
+		"B1234": "Body · manufacturer specific",
+		"U0100": "Network · SAE generic",
+		"P042":  "",
+	} {
+		if got := describe(code); got != want {
+			t.Errorf("describe(%q) = %q, want %q", code, got, want)
+		}
+	}
+	codes, err := parseUDSCodes([]byte{0x59, 0x02, 0xFF, 0xC1, 0x20, 0x87, 0x09})
+	if err != nil || len(codes) != 1 {
+		t.Fatalf("UDS codes = %+v, %v", codes, err)
+	}
+	want := Code{"C12087", "UDS status 0x09 · test failed, confirmed",
+		"U0120-87 · Network · SAE generic · failure type 0x87, bus signal or message failure"}
+	if codes[0] != want {
+		t.Fatalf("UDS code = %+v, want %+v", codes[0], want)
+	}
+	if statusFlags(0) != "" || statusFlags(0x80) != " · warning lamp requested" {
+		t.Fatal("status flags")
+	}
+}

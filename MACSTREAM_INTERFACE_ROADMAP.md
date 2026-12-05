@@ -12,6 +12,10 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 - Search scopes `code:`, `did:` (or `id:`) and `module:`, plus **Recent Searches** in the search field menu. A search is saved there when you open one of its results.
 - Cross-links: a Signal Map record opens its Catalog entry. A Catalog entry opens its Signal Map record or Customize option. A Customize option opens its Catalog entry.
 - A status bar shows session state, a busy spinner, the adapter and the VIN.
+- **Search and Actions** (⌘K) adds commands to the search index: **Run Health Check**, **Read All Signal Map Records**, **Start Live Data**, **Read ECU Evidence**, **Copy Diagnostic Report** and **Try Demo**. ↑ and ↓ move through the results, and Return opens or runs the highlighted one.
+- **Trouble Codes** explains each code's structure under the code: system, SAE generic or manufacturer specific, and the subsystem for P0 codes. UDS codes also show the failure type byte and ISO 14229 status bits. Per-code text is not shown, because we don't have a sourced list yet.
+- **Signal Map** has a record inspector. The info button or a click on a row opens it, and it shows the current and captured values, decoded states, the WiCAN parameter that publishes the record to Home Assistant, the values from each read in this session and a link to the Catalog entry.
+- **Customize** lists vehicle options in a source list that matches the sidebar.
 
 ## Rules for new screens
 
@@ -20,15 +24,13 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 - Every identifier is a link. A DTC, DID, module or setting opens the page that owns it.
 - Use native AppKit controls and SF Symbols. No custom chrome, gradients or cartoon icons.
 
-## Phase 1: data already in hand
+## Phase 1: what's left
 
 | Feature | Where | Notes |
 | --- | --- | --- |
-| Trouble code descriptions | Trouble Codes | Generic SAE J2012 descriptions for P, C, B and U codes, with an expandable row for status bits. Toyota-specific text only where we have a source. |
-| Command palette | ⌘K | Same index as search, plus actions: **Run Health Check**, **Read All**, **Start Live Data**, **Copy Report**, **Try Demo**. |
-| Record inspector | Right-hand pane on Signal Map and Catalog | DID, module, raw bytes, decoded states, evidence notes, and value history across reads in this session. |
-| Home Assistant links | Signal Map, Catalog | Show each record's Home Assistant entity name next to the existing cross-links. |
-| Customize option list | Customize | Replace the toggle buttons with a source list that matches the sidebar. |
+| Trouble code text | Trouble Codes | Generic SAE J2012 descriptions need a sourced, licensable list. Add Toyota-specific text only where we have a source. |
+| Catalog inspector | Catalog | Skipped for now, because Catalog rows already show every field and link to their Signal Map record or Customize option. Revisit when Catalog entries carry evidence notes. |
+| Home Assistant entity IDs | Signal Map | The inspector shows the WiCAN parameter name. Show the Home Assistant entity ID once it's confirmed from the HA instance. |
 
 ## Phase 2: Live Data that matches the reference
 

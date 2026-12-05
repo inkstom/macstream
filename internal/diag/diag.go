@@ -17,6 +17,7 @@ type Bus interface {
 
 type Code struct {
 	Code, Status string
+	Detail       string // structural meaning from the code format, not a per-code description
 }
 
 type Module struct {
@@ -185,7 +186,8 @@ func parseOBDCodes(reply []byte, mode byte, can bool, status string) ([]Code, er
 	var codes []Code
 	for i := 0; i < len(data); i += 2 {
 		if data[i] != 0 || data[i+1] != 0 {
-			codes = append(codes, Code{dtc(data[i], data[i+1]), status})
+			code := dtc(data[i], data[i+1])
+			codes = append(codes, Code{code, status, describe(code)})
 		}
 	}
 	return codes, nil
@@ -203,10 +205,71 @@ func parseUDSCodes(reply []byte) ([]Code, error) {
 	var codes []Code
 	for i := 0; i < len(data); i += 4 {
 		status := data[i+3] & mask
+		code := dtc(data[i], data[i+1])
+		detail := fmt.Sprintf("%s-%02X · %s", code, data[i+2], describe(code))
+		if category, ok := failureTypes[data[i+2]>>4]; ok {
+			detail += fmt.Sprintf(" · failure type 0x%02X, %s", data[i+2], category)
+		}
 		codes = append(codes, Code{
 			fmt.Sprintf("%02X%02X%02X", data[i], data[i+1], data[i+2]),
-			fmt.Sprintf("UDS status 0x%02X", status),
+			fmt.Sprintf("UDS status 0x%02X%s", status, statusFlags(status)),
+			detail,
 		})
 	}
 	return codes, nil
+}
+
+var systems = map[byte]string{'P': "Powertrain", 'C': "Chassis", 'B': "Body", 'U': "Network"}
+
+// SAE J2012 subsystem groups for P0 codes, keyed by the third character.
+var powertrainGroups = map[byte]string{
+	'0': "fuel and air metering, auxiliary emission controls", '1': "fuel and air metering", '2': "fuel and air metering",
+	'3': "ignition system or misfire", '4': "auxiliary emission controls", '5': "vehicle speed, idle control and auxiliary inputs",
+	'6': "computer and output circuits", '7': "transmission", '8': "transmission", '9': "transmission", 'A': "hybrid propulsion",
+}
+
+// SAE J2012 / ISO 15031-6 failure type byte categories, keyed by its high nibble.
+var failureTypes = map[byte]string{
+	0x0: "general failure information", 0x1: "general electrical failure", 0x2: "general signal failure",
+	0x3: "FM or PWM failure", 0x4: "system internal failure", 0x5: "system programming failure",
+	0x6: "algorithm-based failure", 0x7: "mechanical failure", 0x8: "bus signal or message failure", 0x9: "component failure",
+}
+
+// describe states what a five-character DTC's format establishes: system, who defines it and, for P0 codes, the subsystem.
+func describe(code string) string {
+	if len(code) != 5 {
+		return ""
+	}
+	parts := []string{systems[code[0]]}
+	switch code[1] {
+	case '0':
+		parts = append(parts, "SAE generic")
+	case '1':
+		parts = append(parts, "manufacturer specific")
+	}
+	if code[0] == 'P' && code[1] == '0' {
+		if group, ok := powertrainGroups[code[2]]; ok {
+			parts = append(parts, group)
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// ISO 14229-1 DTC status bits, lowest bit first.
+var statusBits = []string{
+	"test failed", "failed this cycle", "pending", "confirmed",
+	"not completed since clear", "failed since clear", "not completed this cycle", "warning lamp requested",
+}
+
+func statusFlags(status byte) string {
+	var flags []string
+	for bit, name := range statusBits {
+		if status&(1<<bit) != 0 {
+			flags = append(flags, name)
+		}
+	}
+	if len(flags) == 0 {
+		return ""
+	}
+	return " · " + strings.Join(flags, ", ")
 }
