@@ -75,8 +75,8 @@ static NSString *String(id value) {
 
 static NSView *Chip(NSString *value) {
     NSColor *color = NSColor.secondaryLabelColor;
-    if ([@[@"PASS", @"OK", @"READ OK", @"CLOSED", @"LOCKED", @"VERIFIED", @"CONNECTED"] containsObject:value]) color = NSColor.systemGreenColor;
-    if ([@[@"OPEN", @"UNLOCKED", @"PROBE", @"READ PROBE", @"PARTIAL", @"SEGMENTED", @"ERROR"] containsObject:value] ||
+    if ([@[@"PASS", @"OK", @"READ OK", @"CLOSED", @"LOCKED", @"VERIFIED", @"CONNECTED", @"COMPLETE", @"CLEARED", @"LAMP OFF"] containsObject:value]) color = NSColor.systemGreenColor;
+    if ([@[@"OPEN", @"UNLOCKED", @"PROBE", @"READ PROBE", @"PARTIAL", @"SEGMENTED", @"ERROR", @"INCOMPLETE", @"NOT CLEARED", @"LAMP ON"] containsObject:value] ||
         [value hasPrefix:@"NRC "] || [value hasSuffix:@" CODE"] || [value hasSuffix:@" CODES"]) color = NSColor.systemOrangeColor;
     if ([@[@"ON", @"DEMO"] containsObject:value]) color = NSColor.controlAccentColor;
     if ([value isEqualToString:@"FAIL"]) color = NSColor.systemRedColor;
@@ -86,7 +86,10 @@ static NSView *Chip(NSString *value) {
     NSBox *box = [NSBox new];
     box.boxType = NSBoxCustom;
     box.cornerRadius = 5;
-    box.borderWidth = 0;
+    // A tinted fill alone is faint with Increase Contrast on, so outline the chip in its own color.
+    // shortcut: read when the chip is built, so a change shows on the next refresh of that page.
+    box.borderWidth = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldIncreaseContrast ? 1 : 0;
+    box.borderColor = color;
     box.contentViewMargins = NSZeroSize; // NSBox adds 5 pt on every side by default, which made chips taller than a table row.
     box.fillColor = [color colorWithAlphaComponent:0.12];
     Fill(box.contentView, text, 3, 7);
@@ -213,7 +216,7 @@ static NSStackView *Stat(NSTextField *value, NSString *caption) {
     return Stack(NSUserInterfaceLayoutOrientationVertical, 1, @[value, Label(caption, 10, NSFontWeightSemibold, NSColor.secondaryLabelColor)]);
 }
 
-// Sidebar, Go menu, Quick Access and search all navigate by row in this list. tab: 0 Home, 1 Codes, 2 Live, 3 Tundra, 5 Saved Data (4 is the search page).
+// Sidebar, Go menu, Quick Access and search all navigate by row in this list. tab: 0 Home, 1 Codes, 2 Live, 3 Tundra, 5 Saved Data, 6 Utilities (4 is the search page).
 static NSArray<NSDictionary *> *Pages(void) {
     return @[
         @{@"title": @"Home", @"symbol": @"house", @"tab": @0,
@@ -225,6 +228,8 @@ static NSArray<NSDictionary *> *Pages(void) {
           @"summary": @"Graph live powertrain readings advertised by the ECU.", @"keywords": @"PID graph RPM speed coolant fuel voltage OBD"},
         @{@"title": @"Saved Data", @"symbol": @"clock.arrow.circlepath", @"tab": @5,
           @"summary": @"Past health checks, Signal Map reads and evidence runs. Compare two or export one.", @"keywords": @"history sessions saved compare export PDF CSV share report"},
+        @{@"title": @"Utilities", @"symbol": @"wrench.and.screwdriver", @"tab": @6,
+          @"summary": @"Readiness monitors, supply voltage and a passive CAN bus check.", @"keywords": @"readiness monitors emissions MIL check engine voltage battery CAN bus frames rate listen"},
         @{@"group": @"2023 Tundra"},
         @{@"title": @"Data List", @"symbol": @"list.bullet.rectangle", @"tab": @3, @"section": @0,
           @"summary": @"Main Body snapshot: door locks, rear glass and headlight switch.", @"keywords": @"door lock openings hood tailgate main body"},
@@ -299,6 +304,16 @@ static NSArray<NSNumber *> *SeriesStats(NSArray<NSNumber *> *values) {
 
 static NSString *Reading(double value) { return [NSString stringWithFormat:@"%.1f", value]; }
 
+static NSView *ValueCell(NSString *text, CGFloat width, BOOL header) {
+    NSTextField *label = header ? Label(text, 11, NSFontWeightSemibold, NSColor.secondaryLabelColor) : Label(text, 13, NSFontWeightRegular, NSColor.labelColor);
+    if (!header) label.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
+    label.alignment = NSTextAlignmentRight;
+    NSView *cell = [NSView new];
+    [cell.widthAnchor constraintEqualToConstant:width].active = YES;
+    Fill(cell, label, 0, 0);
+    return cell;
+}
+
 // Readings arrive metric. Settings can show speed in mph and temperature in °F; the graph, table and recordings all use this.
 static NSDictionary *DisplaySignal(NSDictionary *signal) {
     NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
@@ -352,6 +367,7 @@ static NSArray *DisplaySignals(NSArray *signals) {
     // A gridline every ten samples from the newest, labelled with the time actually recorded for that sample.
     for (NSUInteger back = 0; back < capacity; back += 10) {
         CGFloat x = NSMaxX(plot) - dx * back;
+        [NSColor.separatorColor setStroke]; // drawing the previous label changed the context's colour
         [NSBezierPath strokeLineFromPoint:NSMakePoint(x, NSMinY(plot)) toPoint:NSMakePoint(x, NSMaxY(plot))];
         if (back >= self.ages.count) continue;
         double age = self.ages[self.ages.count - 1 - back].doubleValue;
@@ -521,6 +537,13 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSArray<NSImageView *> *assistantIcons;
 @property NSArray<NSTextField *> *assistantSteps;
 @property NSButton *assistantReadVIN;
+@property NSButton *clearCodes;
+@property NSWindow *clearSheet;
+@property NSArray<NSButton *> *clearChoices; // one per module address, identifier holds the address
+@property NSButton *clearConfirm;
+@property NSButton *clearApply;
+@property NSScrollView *utilitiesScroll;
+@property NSString *utilitiesKey; // the state the Utilities page was last built for
 @property NSScrollView *scroll;
 @property NSStackView *rows;
 @property NSInteger previousTab;
@@ -539,6 +562,8 @@ static Dashboard *dashboard;
     NSMenuItem *appMenuItem = [NSMenuItem new];
     [menuBar addItem:appMenuItem];
     appMenuItem.submenu = [[NSMenu alloc] initWithTitle:@"MacStream"];
+    [appMenuItem.submenu addItemWithTitle:@"About MacStream" action:@selector(showAbout:) keyEquivalent:@""].target = self;
+    [appMenuItem.submenu addItem:NSMenuItem.separatorItem];
     [appMenuItem.submenu addItemWithTitle:@"Settings…" action:@selector(showSettings:) keyEquivalent:@","].target = self;
     [appMenuItem.submenu addItem:NSMenuItem.separatorItem];
     [appMenuItem.submenu addItemWithTitle:@"Quit MacStream" action:@selector(terminate:) keyEquivalent:@"q"];
@@ -561,6 +586,8 @@ static Dashboard *dashboard;
     [edit.submenu addItemWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
     [edit.submenu addItemWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
     [edit.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
+    NSMenuItem *trash = [edit.submenu addItemWithTitle:@"Move to Trash" action:@selector(trashSessions:) keyEquivalent:@"\b"];
+    trash.target = self;
     [edit.submenu addItem:NSMenuItem.separatorItem];
     [edit.submenu addItemWithTitle:@"Find…" action:@selector(focusSearch:) keyEquivalent:@"f"];
     NSMenuItem *go = [NSMenuItem new];
@@ -640,13 +667,16 @@ static Dashboard *dashboard;
     NSSplitViewItem *contentItem = [NSSplitViewItem splitViewItemWithViewController:contentController];
     contentItem.minimumThickness = 640;
     [split addSplitViewItem:contentItem];
+    split.splitView.autosaveName = @"MacStreamSidebar";
     self.window.contentViewController = split;
     [self.window setContentSize:NSMakeSize(1100, 720)];
     self.window.contentMinSize = NSMakeSize(860, 600);
     [self.window center];
+    // Restores the last size and position, if any, and saves them as they change.
+    [self.window setFrameAutosaveName:@"MacStream"];
     [self buildOverview];
     [self applyAppSettings];
-    [self showPage:0];
+    [self showPage:[self rowForTitle:[NSUserDefaults.standardUserDefaults stringForKey:@"LastPage"] ?: @"Home"]];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
 }
@@ -827,6 +857,7 @@ static Dashboard *dashboard;
     self.tab = [page[@"tab"] integerValue];
     self.tundraSection = [page[@"section"] integerValue];
     self.window.subtitle = self.tab == 3 ? [@"2023 Tundra · " stringByAppendingString:page[@"title"]] : page[@"title"];
+    [NSUserDefaults.standardUserDefaults setObject:page[@"title"] forKey:@"LastPage"];
     if (self.sidebar.selectedRow != row) [self.sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     self.searchItem.searchField.stringValue = @"";
     [self render];
@@ -954,6 +985,9 @@ static Dashboard *dashboard;
         @[@"Read All Signal Map Records", @"Read every Data List record with service 0x22.", @"readSignalMap:", @((wican || demo) && !busy), @"Signal Map"],
         @[[self.state[@"Live"] boolValue] ? @"Pause Live Data" : @"Start Live Data", @"Graph the readings the powertrain ECU advertises.", @"toggleLive:", @(connected && !busy), @"Live Data"],
         @[@"Read ECU Evidence", @"Run the read-only Main Body comparisons.", @"readControlEvidence:", @(wican && !busy), @"ECU Evidence"],
+        @[@"Clear Trouble Codes…", @"Erase codes after a confirmation, then scan again.", @"showClearCodes:", @(connected && !busy && [self clearGroups].count), @"Trouble Codes"],
+        @[@"Read Readiness Monitors", @"See which emissions monitors have completed.", @"readReadiness:", @(connected && !busy), @"Utilities"],
+        @[@"Check CAN Bus", @"Listen for 10 seconds and count frames per ID.", @"checkBus:", @((wican || demo) && !busy), @"Utilities"],
         @[@"Copy Diagnostic Report", @"Copy the last module scan as text.", @"copyReport:", @([self savedFile:@"scan"] != nil), @""],
         @[@"Select Vehicle…", @"Choose the vehicle profile and see what the VIN says.", @"selectVehicle:", @YES, @""],
         @[@"Settings…", @"Default adapter, units, Live Data refresh and logging.", @"showSettings:", @YES, @""],
@@ -1120,6 +1154,7 @@ static Dashboard *dashboard;
     self.vehicleInfo.font = [NSFont monospacedSystemFontOfSize:15 weight:NSFontWeightRegular];
     self.details = Note(@"");
     self.driver = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    self.driver.accessibilityLabel = @"Adapter";
     [self.driver addItemsWithTitles:@[@"WiCAN Pro · Local network", @"J2534 · OpenPort 2.0 / CAN", @"Mini-VCI · libMVCI / K-line", @"Veepeak OBDCheck BLE · Bluetooth LE"]];
     self.driver.itemArray[0].representedObject = @"wican";
     self.driver.itemArray[1].representedObject = @"can";
@@ -1324,6 +1359,7 @@ static Dashboard *dashboard;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(trashSessions:)) return [self sessionsToTrash].count > 0;
     if (item.action == @selector(shareCopy:) || item.action == @selector(sharePDF:) || item.action == @selector(shareCSV:))
         return [self shareFileFor:item] != nil;
     return YES;
@@ -1429,6 +1465,8 @@ static Dashboard *dashboard;
     self.sessionsTable.dataSource = self;
     self.sessionsTable.delegate = self;
     self.sessionsTable.accessibilityLabel = @"Saved sessions";
+    self.sessionsTable.menu = [[NSMenu alloc] initWithTitle:@"Session"];
+    [self.sessionsTable.menu addItemWithTitle:@"Move to Trash" action:@selector(trashSessions:) keyEquivalent:@""].target = self;
     self.sessions = nil;
     self.sessionsKey = nil;
     NSScrollView *list = [NSScrollView new];
@@ -1456,6 +1494,32 @@ static Dashboard *dashboard;
     self.page = [NSView new];
     Fill(self.page, body, 0, 0);
     Fill(self.host, self.page, 0, 0);
+}
+
+// The right-clicked session, or the selection when the menu bar or a click inside the selection asks.
+- (NSArray<NSDictionary *> *)sessionsToTrash {
+    NSInteger clicked = self.sessionsTable.clickedRow;
+    // Only while the list has focus, so ⌘⌫ in a text field keeps deleting text.
+    if (self.tab != 5 || !self.sessionsTable || (clicked < 0 && self.window.firstResponder != self.sessionsTable)) return @[];
+    NSIndexSet *rows = clicked >= 0 && ![self.sessionsTable.selectedRowIndexes containsIndex:clicked]
+        ? [NSIndexSet indexSetWithIndex:clicked] : self.sessionsTable.selectedRowIndexes;
+    return [self.sessions objectsAtIndexes:rows];
+}
+
+// Moves sessions to the Trash rather than deleting them, so a mistake can be put back from Finder.
+- (void)trashSessions:(id)sender {
+    for (NSDictionary *session in [self sessionsToTrash]) {
+        char *path = macstream_session_path((char *)String(session[@"File"]).UTF8String);
+        NSString *file = [NSString stringWithUTF8String:path];
+        free(path);
+        NSError *error = nil;
+        if (!file.length || ![NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:file] resultingItemURL:nil error:&error]) {
+            if (error) [[NSAlert alertWithError:error] beginSheetModalForWindow:self.window completionHandler:nil];
+            break;
+        }
+    }
+    self.sessionsKey = nil;
+    [self updateSavedPage];
 }
 
 // Reloads the session list when a new session is saved, keeping the selection by file name.
@@ -1486,7 +1550,7 @@ static Dashboard *dashboard;
     self.savedShare.enabled = picked.count == 1;
     self.savedChangesOnly.enabled = picked.count == 2;
     NSString *hint = self.sessions.count
-        ? @"Health checks, Signal Map reads and ECU evidence runs are saved automatically. ⌘-click a second session of the same kind to compare them."
+        ? @"Health checks, Signal Map reads and ECU evidence runs are saved automatically. ⌘-click a second session of the same kind to compare them. ⌘⌫ moves the selection to the Trash."
         : @"Nothing saved yet. Health checks, Signal Map reads and ECU evidence runs are saved here automatically, with the VIN and time.";
     NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
     if (!picked.count) {
@@ -1579,7 +1643,7 @@ static Dashboard *dashboard;
     [self updateAssistant];
     ShowChip(self.connectionChip, !connected ? @"OFFLINE" : [self.state[@"Demo"] boolValue] ? @"DEMO" : @"CONNECTED");
     NSString *scanned = String(self.state[@"ScanTime"]);
-    self.scanInfo.stringValue = scanned.length ? [@"Last module scan  " stringByAppendingString:scanned] : @"No module scan yet";
+    self.scanInfo.stringValue = scanned.length ? [@"Last module scan  " stringByAppendingString:DisplayTime(scanned)] : @"No module scan yet";
     NSArray *modules = Items(self.state[@"Modules"]);
     NSUInteger codes = 0, faulted = 0;
     for (NSDictionary *module in modules) {
@@ -1639,9 +1703,11 @@ static Dashboard *dashboard;
 - (void)buildDataPage:(BOOL)codes {
     self.scan = [NSButton buttonWithTitle:@"Scan Modules" target:self action:@selector(scanModules:)];
     self.codesShare = [self shareMenu:@"scan"];
+    self.clearCodes = [NSButton buttonWithTitle:@"Clear Codes…" target:self action:@selector(showClearCodes:)];
     self.live = [NSButton buttonWithTitle:@"Start Live Data" target:self action:@selector(toggleLive:)];
     self.liveMode = [NSSegmentedControl segmentedControlWithLabels:@[@"Graph", @"Table"] trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(liveModeChanged:)];
+    self.liveMode.accessibilityLabel = @"Live Data view";
     self.liveMode.selectedSegment = [NSUserDefaults.standardUserDefaults integerForKey:@"LiveMode"];
     self.liveItems = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
     [self.liveItems addItemWithTitle:@"Items"];
@@ -1657,7 +1723,7 @@ static Dashboard *dashboard;
     [self.live.widthAnchor constraintEqualToConstant:130].active = YES;
     NSTextField *title = Label(codes ? @"Trouble Codes" : @"Live Data", 20, NSFontWeightSemibold, NSColor.labelColor);
     NSStackView *bar = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8,
-        codes ? @[title, Spacer(), self.codesShare, self.scan]
+        codes ? @[title, Spacer(), self.codesShare, self.clearCodes, self.scan]
               : @[title, Spacer(), self.liveMode, self.liveItems, self.liveFreeze, self.liveRecord, self.live]);
     self.scroll = [NSScrollView new];
     self.scroll.hasVerticalScroller = YES;
@@ -1878,8 +1944,8 @@ static Dashboard *dashboard;
         self.settingHint.stringValue = draft ? @"Apply in Park with the ignition on and engine off."
             : liveCurrent ? readStatus : @"Read the truck’s current setting before making a change.";
     } else {
-        self.settingHint.stringValue = did ? @"Read-only in this version."
-            : @"Live read support is pending for this option.";
+        self.settingHint.stringValue = !wican ? @"Connect a WiCAN Pro v6 to read this option from the truck, or use Try Demo to try changing it."
+            : did ? @"Read-only in this version." : @"Live read support is pending for this option.";
     }
 }
 
@@ -1911,11 +1977,12 @@ static Dashboard *dashboard;
     } else if (previous.length) {
         NSInteger changes = [self.state[@"EvidenceChanges"] integerValue];
         hint = [NSString stringWithFormat:@"%ld %@ compared with %@.", (long)changes,
-            changes == 1 ? @"difference" : @"differences", previous];
+            changes == 1 ? @"difference" : @"differences", DisplayTime(previous)];
     } else if (evidence.count) {
         hint = @"Move one switch by hand, then read again to compare.";
     } else {
-        hint = connected ? @"Ready to read with the truck awake." : @"Connect a WiCAN Pro v6 with the truck awake.";
+        hint = connected ? @"Ready to read with the truck awake."
+            : @"Connect a WiCAN Pro v6 with the truck awake to read five Main Body records and compare them with the last read.";
     }
     if ([hint isEqualToString:self.evidenceHint] && [evidence isEqualToArray:self.renderedEvidence]) return;
     self.evidenceHint = hint;
@@ -2011,7 +2078,7 @@ static Dashboard *dashboard;
     } else if (previous.length) {
         NSInteger changes = [self.state[@"SignalMapChanges"] integerValue];
         hint = [NSString stringWithFormat:@"%ld %@ compared with %@.", (long)changes,
-            changes == 1 ? @"difference" : @"differences", previous];
+            changes == 1 ? @"difference" : @"differences", DisplayTime(previous)];
     } else if (read) {
         hint = @"VERIFIED readings are confirmed on this truck. PROBE readings are being checked. Other rows answered, and their meaning is not confirmed yet. Change one thing on the truck, then read again.";
     } else {
@@ -2275,20 +2342,236 @@ static Dashboard *dashboard;
     self.blowerHint.stringValue = demo ? @"Moves the simulated blower through 32 discrete levels."
         : @"Techstream range 0–31. Try Demo to adjust the simulated blower.";
     NSString *hint = busy ? @"Waiting for diagnostics…" : connected ? @"Ready to read."
-        : demo ? @"Opening probes need a WiCAN session." : @"Connect a WiCAN Pro v6.";
+        : @"Connect a WiCAN Pro v6 to read the four door locks, power rear glass and manual headlight switch, or use Try Demo.";
+    NSString *openingsHint = busy || connected ? hint : demo ? @"Opening probes need a WiCAN session."
+        : @"Connect a WiCAN Pro v6 to read the raw door, hood and tailgate contacts while you open and close each one.";
     NSArray *body = Items(self.state[@"Body"]), *openings = Items(self.state[@"Openings"]);
-    BOOL hintChanged = ![hint isEqualToString:self.snapshotHint];
+    BOOL hintChanged = ![[hint stringByAppendingString:openingsHint] isEqualToString:self.snapshotHint];
     if (hintChanged || ![body isEqualToArray:self.renderedBody]) {
         ReplaceBodyRows(self.bodySnapshot, body, hint);
         ShowChip(self.bodyStatus, ReadStatus(body));
     }
     if (hintChanged || ![openings isEqualToArray:self.renderedOpenings]) {
-        ReplaceBodyRows(self.openingsSnapshot, openings, hint);
+        ReplaceBodyRows(self.openingsSnapshot, openings, openingsHint);
         ShowChip(self.openingsStatus, ReadStatus(openings));
     }
-    self.snapshotHint = hint;
+    self.snapshotHint = [hint stringByAppendingString:openingsHint];
     self.renderedBody = body;
     self.renderedOpenings = openings;
+}
+
+#pragma mark Clear codes
+
+// Modules from the last scan that reported codes, one entry per address: the powertrain's stored,
+// pending and permanent lists are one ECU and one clear.
+- (NSArray<NSDictionary *> *)clearGroups {
+    NSMutableArray *groups = [NSMutableArray new];
+    NSMutableDictionary *byAddress = [NSMutableDictionary new];
+    for (NSDictionary *module in Items(self.state[@"Modules"])) {
+        NSUInteger count = Items(module[@"Codes"]).count;
+        if (!count) continue;
+        NSString *address = String(module[@"Address"]);
+        NSMutableDictionary *group = byAddress[address];
+        if (!group) {
+            BOOL powertrain = [String(module[@"Name"]) containsString:@"powertrain"];
+            group = [@{@"Address": address, @"Name": powertrain ? @"Powertrain ECU" : String(module[@"Name"]), @"Count": @0} mutableCopy];
+            byAddress[address] = group;
+            [groups addObject:group];
+        }
+        group[@"Count"] = @([group[@"Count"] integerValue] + count);
+    }
+    return groups;
+}
+
+- (void)showClearCodes:(id)sender {
+    if (self.window.attachedSheet || ![self.state[@"Connected"] boolValue]) return;
+    NSArray *groups = [self clearGroups];
+    if (!groups.count) return;
+    NSStackView *content = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
+    [content.widthAnchor constraintEqualToConstant:460].active = YES;
+    FullWidth(content, Label(@"Clear Trouble Codes", 15, NSFontWeightSemibold, NSColor.labelColor));
+    FullWidth(content, Note(@"This writes to the modules you choose. They erase their stored and pending codes and freeze frame data, "
+                             "and the emissions readiness monitors reset until the vehicle completes its drive cycles. "
+                             "Permanent codes stay until the ECU clears them itself."));
+    NSMutableArray *choices = [NSMutableArray new];
+    for (NSDictionary *group in groups) {
+        NSInteger count = [group[@"Count"] integerValue];
+        NSButton *choice = [NSButton checkboxWithTitle:[NSString stringWithFormat:@"%@  ·  %@  ·  %ld %@", group[@"Name"], group[@"Address"],
+            (long)count, count == 1 ? @"code" : @"codes"] target:self action:@selector(clearChoiceChanged:)];
+        choice.identifier = group[@"Address"];
+        choice.state = NSControlStateValueOn;
+        [choices addObject:choice];
+        [content addArrangedSubview:choice];
+    }
+    self.clearChoices = choices;
+    NSString *voltage = String(self.state[@"Voltage"]);
+    if (voltage.length) FullWidth(content, Note([NSString stringWithFormat:@"Supply voltage at the last read: %@.", voltage]));
+    self.clearConfirm = [NSButton checkboxWithTitle:@"The vehicle is in Park, the engine is off and the ignition is on." target:self action:@selector(clearChoiceChanged:)];
+    [content addArrangedSubview:self.clearConfirm];
+    FullWidth(content, Note(@"MacStream checks engine speed first and stops if the engine is running. It scans again right after clearing, "
+                             "so a code that comes back shows its fault is still present."));
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(closeClearSheet:)];
+    cancel.keyEquivalent = @"\e";
+    self.clearApply = [NSButton buttonWithTitle:@"Clear Codes" target:self action:@selector(applyClearCodes:)];
+    self.clearApply.hasDestructiveAction = YES;
+    FullWidth(content, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[Spacer(), cancel, self.clearApply]));
+    [self clearChoiceChanged:nil];
+    NSView *view = [NSView new];
+    Fill(view, content, 20, 24);
+    self.clearSheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100) styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    self.clearSheet.contentView = view;
+    [self.clearSheet setContentSize:view.fittingSize];
+    [self.window beginSheet:self.clearSheet completionHandler:nil];
+}
+
+- (NSArray<NSString *> *)chosenClearAddresses {
+    NSMutableArray *addresses = [NSMutableArray new];
+    for (NSButton *choice in self.clearChoices) if (choice.state == NSControlStateValueOn) [addresses addObject:choice.identifier];
+    return addresses;
+}
+
+- (void)clearChoiceChanged:(id)sender {
+    self.clearApply.enabled = self.clearConfirm.state == NSControlStateValueOn && [self chosenClearAddresses].count;
+}
+
+- (void)applyClearCodes:(id)sender {
+    NSString *addresses = [[self chosenClearAddresses] componentsJoinedByString:@","];
+    [self closeClearSheet:nil];
+    if (!addresses.length) return;
+    macstream_action("clear-codes", "", "", "", (char *)addresses.UTF8String);
+}
+
+- (void)closeClearSheet:(id)sender {
+    [self.window endSheet:self.clearSheet];
+    self.clearSheet = nil;
+}
+
+#pragma mark Utilities
+
+- (void)readReadiness:(id)sender { [self send:@"readiness"]; }
+- (void)checkBus:(id)sender { [self send:@"bus-check"]; }
+
+- (void)buildUtilitiesPage {
+    self.utilitiesScroll = Scroller();
+    self.utilitiesKey = nil;
+    NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
+    FullWidth(body, Label(@"Utilities", 20, NSFontWeightSemibold, NSColor.labelColor));
+    FullWidth(body, Note(@"Read-only checks. To clear trouble codes, use Clear Codes on Trouble Codes."));
+    FullWidth(body, self.utilitiesScroll);
+    self.page = [NSView new];
+    Fill(self.page, body, 0, 0);
+    Fill(self.host, self.page, 0, 0);
+}
+
+// Rebuilt only when what it shows changes, since render runs on every state update.
+- (void)updateUtilitiesPage {
+    NSDictionary *state = self.state;
+    NSArray *shown = @[state[@"Connected"] ?: @NO, state[@"Busy"] ?: @NO, state[@"Demo"] ?: @NO, state[@"WiCAN"] ?: @NO,
+        state[@"Voltage"] ?: @"", state[@"Readiness"] ?: @"", state[@"ReadinessError"] ?: @"", state[@"ReadinessTime"] ?: @"",
+        state[@"BusCheck"] ?: @"", state[@"BusCheckError"] ?: @"", state[@"BusCheckTime"] ?: @""];
+    NSString *key = shown.description;
+    if ([key isEqualToString:self.utilitiesKey]) return;
+    self.utilitiesKey = key;
+    BOOL connected = [state[@"Connected"] boolValue], busy = [state[@"Busy"] boolValue];
+    BOOL listen = connected && ([state[@"WiCAN"] boolValue] || [state[@"Demo"] boolValue]);
+    NSStackView *cards = Stack(NSUserInterfaceLayoutOrientationVertical, 14, @[]);
+
+    NSButton *readiness = [NSButton buttonWithTitle:@"Read Monitors" target:self action:@selector(readReadiness:)];
+    readiness.enabled = connected && !busy;
+    NSStackView *monitors = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    FullWidth(monitors, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Readiness monitors"), Spacer(), readiness]));
+    NSDictionary *ready = Fields(state[@"Readiness"]);
+    NSString *readinessError = String(state[@"ReadinessError"]);
+    if (readinessError.length) {
+        FullWidth(monitors, Note([@"The powertrain ECU didn't return readiness: " stringByAppendingString:readinessError]));
+    } else if (!ready.count) {
+        FullWidth(monitors, Note(connected ? @"Select Read Monitors to see which emissions self-tests have completed since codes were last cleared."
+                                           : @"Connect to the vehicle to read its emissions readiness monitors."));
+    } else {
+        NSInteger codes = [ready[@"Codes"] integerValue];
+        NSTextField *summary = Label([NSString stringWithFormat:@"%ld emissions %@ · %@ · read %@", (long)codes, codes == 1 ? @"code" : @"codes",
+            String(ready[@"Ignition"]), DisplayTime(String(state[@"ReadinessTime"]))], 12, NSFontWeightRegular, NSColor.secondaryLabelColor);
+        FullWidth(monitors, Stack(NSUserInterfaceLayoutOrientationHorizontal, 10, @[
+            Label(@"Check engine lamp", 13, NSFontWeightMedium, NSColor.labelColor), Spacer(), ChipCell([ready[@"MIL"] boolValue] ? @"LAMP ON" : @"LAMP OFF", 110)]));
+        FullWidth(monitors, summary);
+        NSUInteger incomplete = 0;
+        for (NSDictionary *monitor in Items(ready[@"Monitors"])) {
+            BOOL complete = [monitor[@"Complete"] boolValue];
+            incomplete += !complete;
+            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 10, @[
+                Label(String(monitor[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor), Spacer(), ChipCell(complete ? @"COMPLETE" : @"INCOMPLETE", 110)]);
+            [line.heightAnchor constraintEqualToConstant:22].active = YES;
+            FullWidth(monitors, line);
+        }
+        FullWidth(monitors, Note(incomplete ? [NSString stringWithFormat:@"%lu %@ still to run. They complete during normal driving; most inspections allow one or two incomplete.",
+                                                (unsigned long)incomplete, incomplete == 1 ? @"monitor has" : @"monitors have"]
+                                             : @"Every supported monitor has completed."));
+    }
+    FullWidth(cards, Card(monitors));
+
+    NSString *voltage = String(state[@"Voltage"]);
+    NSTextField *volts = Label(voltage.length && connected ? voltage : @"—", 22, NSFontWeightSemibold, NSColor.labelColor);
+    double value = voltage.doubleValue;
+    if (connected && voltage.length && (value < 12.0 || value > 15.0)) volts.textColor = NSColor.systemOrangeColor;
+    NSStackView *supply = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[CardTitle(@"Supply voltage"), Stat(volts, @"CONTROL MODULE")]);
+    FullWidth(supply, Note(@"From the powertrain ECU (PID 0x42) on connecting, before each health check or code clear, and with every Live Data sample. "
+                            "It also shows in the status bar. Below 12 V with the engine off, charge the battery before long sessions."));
+    FullWidth(cards, Card(supply));
+
+    NSButton *check = [NSButton buttonWithTitle:@"Listen 10 Seconds" target:self action:@selector(checkBus:)];
+    check.enabled = listen && !busy;
+    NSStackView *bus = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    FullWidth(bus, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"CAN bus check"), Spacer(), check]));
+    NSArray *frames = Items(state[@"BusCheck"]);
+    NSString *busError = String(state[@"BusCheckError"]);
+    if (busError.length) FullWidth(bus, Note(busError));
+    if (!frames.count && !busError.length) {
+        FullWidth(bus, Note(listen ? @"Listens to the WiCAN CAN monitor and counts frames per ID. Nothing is sent on the bus."
+                                   : @"Needs a WiCAN connection, which can listen to the bus without sending. Try Demo shows simulated traffic."));
+    }
+    if (frames.count) {
+        NSInteger total = 0;
+        for (NSDictionary *frame in frames) total += [frame[@"Frames"] integerValue];
+        FullWidth(bus, Label([NSString stringWithFormat:@"%lu IDs · %ld frames in %@ s · %@%@", (unsigned long)frames.count, (long)total, state[@"BusCheckSeconds"],
+            DisplayTime(String(state[@"BusCheckTime"])), [state[@"Demo"] boolValue] ? @" · simulated" : @""], 12, NSFontWeightRegular, NSColor.secondaryLabelColor));
+        FullWidth(bus, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
+            Label(@"ID", 11, NSFontWeightSemibold, NSColor.secondaryLabelColor), Spacer(),
+            ValueCell(@"Bytes", 60, YES), ValueCell(@"Frames", 80, YES), ValueCell(@"Rate (Hz)", 80, YES), ValueCell(@"Changing bytes", 130, YES)]));
+        for (NSDictionary *frame in frames) {
+            NSTextField *identifier = Label(String(frame[@"ID"]), 13, NSFontWeightRegular, NSColor.labelColor);
+            identifier.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+            NSString *changing = String(frame[@"Changing"]);
+            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[identifier, Spacer(),
+                ValueCell([frame[@"Length"] stringValue], 60, NO), ValueCell([frame[@"Frames"] stringValue], 80, NO),
+                ValueCell(Reading([frame[@"Rate"] doubleValue]), 80, NO), ValueCell(changing.length ? changing : @"none", 130, NO)]);
+            [line.heightAnchor constraintEqualToConstant:22].active = YES;
+            FullWidth(bus, line);
+        }
+        FullWidth(bus, Note(@"Changing bytes are numbered from 0. An ID whose bytes never change may still carry meaning, such as a state that didn't change while listening."));
+    }
+    FullWidth(cards, Card(bus));
+
+    NSRect oldBounds = self.utilitiesScroll.contentView.bounds;
+    [self.host layoutSubtreeIfNeeded];
+    SetDocument(self.utilitiesScroll, cards);
+    [self.utilitiesScroll.contentView scrollToPoint:[self.utilitiesScroll.contentView constrainBoundsRect:oldBounds].origin];
+    [self.utilitiesScroll reflectScrolledClipView:self.utilitiesScroll.contentView];
+}
+
+#pragma mark About
+
+- (void)showAbout:(id)sender {
+    char *text = macstream_about();
+    NSMutableString *credits = [NSMutableString stringWithUTF8String:text];
+    free(text);
+    if ([self.state[@"Connected"] boolValue]) [credits appendFormat:@"\nConnected adapter: %@", String(self.state[@"Adapter"])];
+    NSMutableParagraphStyle *centered = [NSMutableParagraphStyle new];
+    centered.alignment = NSTextAlignmentCenter;
+    NSAttributedString *body = [[NSAttributedString alloc] initWithString:credits attributes:@{
+        NSFontAttributeName: [NSFont systemFontOfSize:11], NSForegroundColorAttributeName: NSColor.secondaryLabelColor,
+        NSParagraphStyleAttributeName: centered}];
+    [NSApp orderFrontStandardAboutPanelWithOptions:@{NSAboutPanelOptionCredits: body}];
 }
 
 #pragma mark Settings
@@ -2308,12 +2591,14 @@ static Dashboard *dashboard;
             [self.settingsAdapter addItemWithTitle:item.title];
             self.settingsAdapter.lastItem.representedObject = item.representedObject;
         }
+        self.settingsAdapter.accessibilityLabel = @"Default adapter";
         self.settingsAdapter.target = self;
         self.settingsAdapter.action = @selector(defaultAdapterChanged:);
         NSSegmentedControl *(^choice)(NSString *, NSArray<NSString *> *) = ^NSSegmentedControl *(NSString *key, NSArray<NSString *> *labels) {
             NSSegmentedControl *control = [NSSegmentedControl segmentedControlWithLabels:labels trackingMode:NSSegmentSwitchTrackingSelectOne
                 target:self action:@selector(unitChanged:)];
             control.identifier = key;
+            control.accessibilityLabel = [key isEqualToString:@"SpeedUnit"] ? @"Speed unit" : @"Temperature unit";
             NSUInteger index = [labels indexOfObject:[settings stringForKey:key] ?: labels[0]];
             control.selectedSegment = index == NSNotFound ? 0 : index;
             return control;
@@ -2324,11 +2609,12 @@ static Dashboard *dashboard;
             interval.lastItem.tag = [option[1] integerValue];
         }
         [interval selectItemWithTag:[settings integerForKey:@"LiveInterval"] ?: 1000];
+        interval.accessibilityLabel = @"Live Data refresh interval";
         interval.target = self;
         interval.action = @selector(intervalChanged:);
         NSButton *logging = [NSButton checkboxWithTitle:@"Write each diagnostic request and reply to a log" target:self action:@selector(loggingChanged:)];
         logging.state = [settings boolForKey:@"DiagnosticLogging"] ? NSControlStateValueOn : NSControlStateValueOff;
-        self.logNote = Note(@"For troubleshooting an adapter or a module that doesn't answer. Main Body, Signal Map and Customize reads over WiCAN aren't logged yet.");
+        self.logNote = Note(@"For troubleshooting an adapter or a module that doesn't answer. Saved in Logs/MacStream in your Library folder.");
         [self.logNote.widthAnchor constraintEqualToConstant:330].active = YES;
         NSStackView *log = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[logging, self.logNote,
             [NSButton buttonWithTitle:@"Show Log in Finder" target:self action:@selector(showLog:)]]);
@@ -2582,6 +2868,7 @@ static Dashboard *dashboard;
     NSMutableArray *detail = [NSMutableArray new];
     if (connected && String(self.state[@"Adapter"]).length) [detail addObject:String(self.state[@"Adapter"])];
     if (String(self.state[@"VIN"]).length) [detail addObject:[@"VIN " stringByAppendingString:String(self.state[@"VIN"])]];
+    if (connected && String(self.state[@"Voltage"]).length) [detail addObject:String(self.state[@"Voltage"])];
     self.statusDetail.stringValue = [detail componentsJoinedByString:@"  ·  "];
     self.busyIndicator.hidden = !busy;
     if (busy) [self.busyIndicator startAnimation:nil];
@@ -2608,6 +2895,8 @@ static Dashboard *dashboard;
             [self buildTundraPage];
         } else if (tab == 5) {
             [self buildSavedPage];
+        } else if (tab == 6) {
+            [self buildUtilitiesPage];
         } else {
             [self buildDataPage:tab == 1];
         }
@@ -2615,6 +2904,10 @@ static Dashboard *dashboard;
     if (tab == 0) return;
     if (tab == 5) {
         [self updateSavedPage];
+        return;
+    }
+    if (tab == 6) {
+        [self updateUtilitiesPage];
         return;
     }
     if (tab == 3) {
@@ -2644,6 +2937,21 @@ static Dashboard *dashboard;
     self.scan.enabled = connected && !busy;
     self.scan.title = busy ? @"Working…" : @"Scan Modules";
     self.codesShare.enabled = [self savedFile:@"scan"] && !busy;
+    self.clearCodes.enabled = connected && !busy && [self clearGroups].count;
+    NSArray *cleared = Items(self.state[@"ClearResults"]);
+    if (cleared.count) {
+        NSStackView *content = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[CardTitle(@"Clear codes")]);
+        for (NSDictionary *result in cleared) {
+            NSString *text = String(result[@"Result"]);
+            BOOL ok = [text isEqualToString:@"Cleared"];
+            NSTextField *name = Label([NSString stringWithFormat:@"%@  ·  %@", String(result[@"Module"]), String(result[@"Address"])], 13, NSFontWeightRegular, NSColor.labelColor);
+            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 10, @[name, Spacer(), ChipCell(ok ? @"CLEARED" : @"NOT CLEARED", 110)]);
+            FullWidth(content, line);
+            if (!ok) FullWidth(content, Note([text stringByReplacingOccurrencesOfString:@"Not cleared: " withString:@""]));
+        }
+        FullWidth(content, Note(@"The list below is the scan MacStream ran right after clearing. A code that came back means its fault is still present."));
+        FullWidth(self.rows, Card(content));
+    }
     if (modules.count == 0) {
         NSString *hint = @"Connect an adapter or start a demo, then scan for trouble codes.";
         if (busy) hint = @"Waiting for diagnostic responses…";
@@ -2787,16 +3095,6 @@ static Dashboard *dashboard;
     }];
 }
 
-static NSView *ValueCell(NSString *text, CGFloat width, BOOL header) {
-    NSTextField *label = header ? Label(text, 11, NSFontWeightSemibold, NSColor.secondaryLabelColor) : Label(text, 13, NSFontWeightRegular, NSColor.labelColor);
-    if (!header) label.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
-    label.alignment = NSTextAlignmentRight;
-    NSView *cell = [NSView new];
-    [cell.widthAnchor constraintEqualToConstant:width].active = YES;
-    Fill(cell, label, 0, 0);
-    return cell;
-}
-
 - (void)insertSignals {
     NSArray *signals = DisplaySignals(self.frozenSignals ?: Items(self.state[@"Signals"]));
     NSArray *names = [signals valueForKey:@"Name"];
@@ -2809,7 +3107,9 @@ static NSView *ValueCell(NSString *text, CGFloat width, BOOL header) {
     for (NSMenuItem *item in self.liveItems.itemArray)
         if (item.action) item.state = [hidden containsObject:item.title] ? NSControlStateValueOff : NSControlStateValueOn;
     if (signals.count == 0) {
-        FullWidth(self.rows, Card(Note(@"Waiting for an ECU that advertises supported live data.")));
+        FullWidth(self.rows, Card(Note([self.state[@"Connected"] boolValue] ? @"Waiting for an ECU that advertises supported live data."
+            : @"Connect an adapter or use Try Demo, then select Start Live Data to graph engine speed, vehicle speed, temperatures, "
+               "load, throttle, fuel level and module voltage, as far as the ECU supports them.")));
         return;
     }
     NSMutableArray *shown = [NSMutableArray new];

@@ -68,6 +68,13 @@ type viewState struct {
 	MechanicalWindowClose                   *bool
 	DemoSettings                            map[string]int
 	DemoAppliedSetting                      string
+	Voltage                                 string // control module supply, from the last read
+	Readiness                               *diag.Readiness
+	ReadinessError, ReadinessTime           string
+	ClearResults                            []clearResult
+	BusCheck                                []busFrame
+	BusCheckTime, BusCheckError             string
+	BusCheckSeconds                         int
 	Saved                                   map[string]string // kind → file of the latest saved session
 	SaveError                               string
 }
@@ -168,6 +175,21 @@ func macstream_decode_vin(text *C.char) *C.char {
 func macstream_log_path() *C.char {
 	path, _ := logPath()
 	return C.CString(path)
+}
+
+// macstream_session_path returns the file for a saved session name, or an empty string for a name that isn't one.
+//
+//export macstream_session_path
+func macstream_session_path(name *C.char) *C.char {
+	path, _ := sessionPath(C.GoString(name))
+	return C.CString(path)
+}
+
+// macstream_about describes the build and the USB driver libraries MacStream would load, for the About window.
+//
+//export macstream_about
+func macstream_about() *C.char {
+	return C.CString(aboutText())
 }
 
 //export macstream_action
@@ -321,6 +343,8 @@ func runDiagnostics() {
 	state := viewState{Status: "Disconnected"}
 	var session diag.Session
 	var signals []diag.Signal
+	var demo diag.Demo
+	var wicanHost string
 	var demoLampDone <-chan time.Time
 	var options []customizeOption
 	if err := json.Unmarshal([]byte(tundraSettings), &options); err != nil {
@@ -347,7 +371,8 @@ func runDiagnostics() {
 				publish(state)
 				var err error
 				if a.name == "demo" {
-					session = diag.Session{Bus: diag.Demo{Start: time.Now()}, Address: 0x7E0}
+					demo = diag.NewDemo()
+					session = diag.Session{Bus: demo, Address: 0x7E0}
 					state.Demo, state.Adapter = true, "Simulated Toyota · CAN"
 					state.DemoSettings = demoSettings
 					state.Body = []bodyReading{
@@ -363,7 +388,13 @@ func runDiagnostics() {
 					state.Status, state.Details = "Connection failed", err.Error()
 					break
 				}
+				if client, ok := session.Bus.(*wican.Client); ok {
+					client.Log = logWiCAN
+				}
 				session.Bus = loggedBus{session.Bus}
+				if a.driver == "wican" {
+					wicanHost = strings.TrimSpace(a.path)
+				}
 				state.Status, state.Connected = "Connected", true
 				state.WiCAN = a.name == "connect" && a.driver == "wican"
 				if !state.WiCAN {
@@ -375,21 +406,13 @@ func runDiagnostics() {
 						state.VIN, _ = session.VIN()
 					}
 				}
+				readVoltage(session, &state)
 			case "scan":
 				if !state.Connected {
 					continue
 				}
-				state.Busy, state.Live, state.Modules, state.ScanTime = true, false, nil, ""
-				publish(state)
-				if state.WiCAN && state.VIN == "" {
-					state.VIN, _ = session.VIN()
-				}
-				session.Scan(func(module diag.Module) {
-					state.Modules = append(state.Modules, module)
-					publish(state)
-				})
-				state.Busy, state.ScanTime = false, time.Now().Format(time.RFC3339)
-				record(&state, savedSession{Kind: "scan", Time: state.ScanTime, Modules: state.Modules})
+				state.ClearResults = nil
+				scan(session, &state)
 			case "live":
 				if state.Connected && state.WiCAN && len(signals) == 0 {
 					state.Busy = true
@@ -528,6 +551,58 @@ func runDiagnostics() {
 					state.CustomizeReads[option.Key] = fmt.Sprintf("Raw record: % X", data)
 				}
 				state.Busy = false
+			case "readiness":
+				if !state.Connected || state.Busy {
+					continue
+				}
+				state.Busy = true
+				publish(state)
+				readiness, err := session.Readiness()
+				state.Readiness, state.ReadinessError, state.ReadinessTime = nil, "", time.Now().Format(time.RFC3339)
+				if err != nil {
+					state.ReadinessError = err.Error()
+				} else {
+					state.Readiness = &readiness
+				}
+				state.Busy = false
+			case "clear-codes":
+				targets, err := clearTargets(a.address, state.Modules)
+				if !state.Connected || state.Busy || err != nil {
+					continue
+				}
+				if state.Demo {
+					// The sheet asks for the engine off; the simulated driver does that, so the real check still runs.
+					demo.EngineOff = true
+					session.Bus = loggedBus{demo}
+				}
+				state.Busy, state.Live = true, false
+				publish(state)
+				readVoltage(session, &state)
+				state.ClearResults = clearCodes(session, targets)
+				// Rescan so the page shows what the modules report now, not what was asked.
+				scan(session, &state)
+				if r, err := session.Readiness(); err == nil {
+					state.Readiness, state.ReadinessError, state.ReadinessTime = &r, "", time.Now().Format(time.RFC3339)
+				}
+			case "bus-check":
+				if !state.Connected || state.Busy || (!state.WiCAN && !state.Demo) {
+					continue
+				}
+				state.Busy, state.Live = true, false
+				publish(state)
+				const seconds = 10
+				var observed map[string]observedFrame
+				var err error
+				if state.Demo {
+					observed = summarizeCAN(demoCANTraffic(seconds))
+				} else {
+					observed, err = listenCAN(wicanHost, seconds)
+				}
+				state.BusCheck, state.BusCheckError = busFrames(observed, seconds), ""
+				if err != nil {
+					state.BusCheckError = err.Error()
+				}
+				state.BusCheckTime, state.BusCheckSeconds, state.Busy = time.Now().Format(time.RFC3339), seconds, false
 			case "read-vin":
 				if !state.Connected || session.KLine {
 					continue
@@ -558,6 +633,8 @@ func runDiagnostics() {
 				state.Body, state.Openings = nil, nil
 				state.Evidence, state.EvidenceTime, state.EvidencePreviousTime, state.EvidenceChanges = nil, "", "", 0
 				state.SignalMap, state.SignalMapTime, state.SignalMapPreviousTime, state.SignalMapChanges = nil, "", "", 0
+				state.Voltage, state.Readiness, state.ReadinessError, state.ReadinessTime, state.ClearResults = "", nil, "", "", nil
+				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
 				state.CustomizeReads, state.DemoSettings = nil, nil
 				state.MechanicalWindowClose = nil
 				state.DemoAppliedSetting, state.ActiveTestResult = "", ""
@@ -579,6 +656,11 @@ func runDiagnostics() {
 			if state.Live {
 				sample(session, signals, state.Signals)
 				state.Samples++
+				for i, signal := range signals {
+					if signal.PID == 0x42 && state.Signals[i].History != nil {
+						state.Voltage = state.Signals[i].Reading + " V"
+					}
+				}
 				publish(state)
 			}
 		}
@@ -739,6 +821,28 @@ func loadSignals(session diag.Session, state *viewState) []diag.Signal {
 		state.Signals = append(state.Signals, liveSignal{Name: signal.Name, Unit: signal.Unit, Reading: "—"})
 	}
 	return signals
+}
+
+func scan(session diag.Session, state *viewState) {
+	state.Busy, state.Live, state.Modules, state.ScanTime = true, false, nil, ""
+	publish(*state)
+	if state.WiCAN && state.VIN == "" {
+		state.VIN, _ = session.VIN()
+	}
+	readVoltage(session, state)
+	session.Scan(func(module diag.Module) {
+		state.Modules = append(state.Modules, module)
+		publish(*state)
+	})
+	state.Busy, state.ScanTime = false, time.Now().Format(time.RFC3339)
+	record(state, savedSession{Kind: "scan", Time: state.ScanTime, Modules: state.Modules})
+}
+
+// readVoltage keeps the last good reading; K-line and ECUs without PID 0x42 simply leave it blank.
+func readVoltage(session diag.Session, state *viewState) {
+	if volts, err := session.Voltage(); err == nil {
+		state.Voltage = fmt.Sprintf("%.1f V", volts)
+	}
 }
 
 func sample(session diag.Session, signals []diag.Signal, rows []liveSignal) {

@@ -2,4 +2,4 @@
 
 #include <stddef.h>
 
-long capture_usb_can(int seconds, char *data, size_t capacity);
+long capture_can(const char *host, int seconds, char *data, size_t capacity);

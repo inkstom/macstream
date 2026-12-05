@@ -94,17 +94,25 @@ func saveSession(s savedSession) (string, error) {
 	return "", errors.New("too many sessions saved in the same second")
 }
 
-func loadSession(name string) (savedSession, error) {
-	var s savedSession
-	// The name comes from the UI; only plain file names inside sessionDir are accepted.
+// sessionPath resolves a session name from the UI; only plain file names inside sessionDir are accepted.
+func sessionPath(name string) (string, error) {
 	if name == "" || filepath.Base(name) != name || !strings.HasSuffix(name, ".json") {
-		return s, fmt.Errorf("invalid session name %q", name)
+		return "", fmt.Errorf("invalid session name %q", name)
 	}
 	dir, err := sessionDir()
 	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, name), nil
+}
+
+func loadSession(name string) (savedSession, error) {
+	var s savedSession
+	path, err := sessionPath(name)
+	if err != nil {
 		return s, err
 	}
-	data, err := os.ReadFile(filepath.Join(dir, name))
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return s, err
 	}

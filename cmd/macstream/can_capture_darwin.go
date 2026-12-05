@@ -1,6 +1,7 @@
 package main
 
 /*
+#include <stdlib.h>
 #include "can_capture.h"
 */
 import "C"
@@ -22,19 +23,30 @@ type observedFrame struct {
 }
 
 func observeUSB(seconds int, output io.Writer) error {
-	var data [1 << 20]byte
-	n := C.capture_usb_can(C.int(seconds), (*C.char)(unsafe.Pointer(&data[0])), C.size_t(len(data)))
+	frames, err := listenCAN("192.168.82.1", seconds)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(output).Encode(frames)
+}
+
+// listenCAN reads the WiCAN CAN monitor for a few seconds. It only listens; nothing is sent on the bus.
+func listenCAN(host string, seconds int) (map[string]observedFrame, error) {
+	data := make([]byte, 4<<20)
+	chost := C.CString(host)
+	defer C.free(unsafe.Pointer(chost))
+	n := C.capture_can(chost, C.int(seconds), (*C.char)(unsafe.Pointer(&data[0])), C.size_t(len(data)))
 	if n == -2 {
-		return errors.New("CAN capture exceeded 1 MiB, try a shorter window")
+		return nil, errors.New("the bus sent more than 4 MiB of frames in the window")
 	}
 	if n < 0 {
-		return errors.New("WiCAN closed the CAN monitor stream")
+		return nil, errors.New("WiCAN closed the CAN monitor stream")
 	}
 	frames := summarizeCAN(string(data[:int(n)]))
 	if len(frames) == 0 {
-		return errors.New("no frames received from the WiCAN USB CAN monitor")
+		return nil, errors.New("no frames received from the WiCAN CAN monitor. Check the ignition is on")
 	}
-	return json.NewEncoder(output).Encode(frames)
+	return frames, nil
 }
 
 func summarizeCAN(raw string) map[string]observedFrame {

@@ -17,7 +17,11 @@ fi
 mkdir -p "$(dirname "$binary")"
 CGO_ENABLED=1 MACOSX_DEPLOYMENT_TARGET=13.0 go build -o "$binary" ./cmd/macstream
 cp MacStream-Info.plist "$app/Contents/Info.plist"
+mkdir -p "$app/Contents/Resources"
+cp MacStream.icns "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$app"
+# Launch Services caches a bundle's icon from its first registration; re-register so a new icon shows.
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
 
 case "$mode" in
   run) open -n "$app" ;;

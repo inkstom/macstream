@@ -71,8 +71,12 @@ func TestWiCANSession(t *testing.T) {
 	if _, err := bus.Request(0x7B0, 0x19, 0x02, 0xFF); err == nil || !strings.Contains(err.Error(), "NRC 0x11") {
 		t.Fatalf("negative response = %v", err)
 	}
-	if _, err := bus.Request(0x7E0, 0x04); err == nil || reads.Load() != 3 {
-		t.Fatal("a clear-codes command must never reach the adapter")
+	// The engine reads 1726 rpm, so the clear stops after that read and 04 never reaches the adapter.
+	if err := session.ClearCodes(0x7E0); !errors.Is(err, diag.ErrEngineRunning) || reads.Load() != 4 {
+		t.Fatalf("clear with the engine running = %v after %d reads", err, reads.Load())
+	}
+	if _, err := bus.Request(0x7E0, 0x2E, 0x22, 0x4A, 0x01); err == nil || reads.Load() != 4 {
+		t.Fatal("a write outside the allowed services must never reach the adapter")
 	}
 }
 
@@ -194,8 +198,13 @@ func TestMainBodyEvidence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bus.Close()
+	var logged []string
+	bus.Log = func(command, raw string, err error) { logged = append(logged, command) }
 
 	got := bus.MainBodyEvidence()
+	if len(logged) < len(got) || !strings.Contains(logged[0], `"cmd":"22101A"`) {
+		t.Fatalf("logged commands = %q", logged)
+	}
 	want := []MainBodyRecord{
 		{ID: 0x101A, Data: []byte{0}},
 		{ID: 0xF181, Data: []byte("\x018922F0C01100\x00\x00\x00\x00")},

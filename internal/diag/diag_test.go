@@ -1,6 +1,7 @@
 package diag
 
 import (
+	"errors"
 	"math"
 	"testing"
 	"time"
@@ -68,5 +69,42 @@ func TestCodeDetails(t *testing.T) {
 	}
 	if statusFlags(0) != "" || statusFlags(0x80) != " · warning lamp requested" {
 		t.Fatal("status flags")
+	}
+}
+
+func TestReadinessAndClearCodes(t *testing.T) {
+	demo := NewDemo()
+	session := Session{Bus: demo, Address: 0x7E0}
+	r, err := session.Readiness()
+	if err != nil || !r.MIL || r.Codes != 1 || r.Ignition != "Spark ignition" || len(r.Monitors) != 7 {
+		t.Fatalf("readiness = %+v, %v", r, err)
+	}
+	if err := session.ClearCodes(0x7E0); !errors.Is(err, ErrEngineRunning) {
+		t.Fatalf("cleared with the engine running: %v", err)
+	}
+	demo.EngineOff = true
+	session.Bus = demo
+	for _, address := range []uint32{0x7E0, 0x7B0} {
+		if err := session.ClearCodes(address); err != nil {
+			t.Fatalf("clear 0x%X: %v", address, err)
+		}
+	}
+	var codes int
+	session.Scan(func(m Module) { codes += len(m.Codes) })
+	if codes != 0 {
+		t.Fatalf("%d codes after clearing", codes)
+	}
+	r, _ = session.Readiness()
+	incomplete := 0
+	for _, m := range r.Monitors {
+		if !m.Complete {
+			incomplete++
+		}
+	}
+	if r.MIL || r.Codes != 0 || incomplete != 3 {
+		t.Fatalf("readiness after clear = %+v", r)
+	}
+	if err := session.ClearCodes(0x7D2); err == nil {
+		t.Fatal("cleared a module that doesn't answer")
 	}
 }

@@ -2,9 +2,12 @@
 #include <string.h>
 #import "can_capture.h"
 
-long capture_usb_can(int seconds, char *data, size_t capacity) {
+long capture_can(const char *host, int seconds, char *data, size_t capacity) {
     @autoreleasepool {
-        NSURL *url = [NSURL URLWithString:@"ws://192.168.82.1/ws/can"];
+        NSURLComponents *components = [NSURLComponents componentsWithString:@"ws://localhost/ws/can"];
+        components.host = [NSString stringWithUTF8String:host];
+        NSURL *url = components.URL;
+        if (!url) return -1;
         NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.ephemeralSessionConfiguration];
         NSURLSessionWebSocketTask *socket = [session webSocketTaskWithURL:url];
         dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)seconds * NSEC_PER_SEC);

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -23,7 +24,7 @@ var logPath = func() (string, error) {
 }
 
 // loggedBus records each diagnostic request and reply when logging is on.
-// WiCAN-only reads (Main Body, Signal Map, Customize) call the client directly and aren't logged.
+// WiCAN-only reads (Main Body, Signal Map, Customize) call the client directly and go through logWiCAN.
 type loggedBus struct{ diag.Bus }
 
 func (b loggedBus) Request(address uint32, payload ...byte) ([]byte, error) {
@@ -44,6 +45,19 @@ func unwrap(bus diag.Bus) diag.Bus {
 		return logged.Bus
 	}
 	return bus
+}
+
+// logWiCAN records a WiCAN Main Body or Signal Map command and the raw text the adapter printed.
+func logWiCAN(command, raw string, err error) {
+	if !logging.Load() {
+		return
+	}
+	stamp := time.Now().Format("2006-01-02T15:04:05.000Z07:00")
+	if err != nil {
+		appendLog(fmt.Sprintf("%s  WiCAN  → %s  ✕ %v\n", stamp, command, err))
+		return
+	}
+	appendLog(fmt.Sprintf("%s  WiCAN  → %s  ← %q\n", stamp, command, strings.TrimSpace(raw)))
 }
 
 func appendLog(line string) {

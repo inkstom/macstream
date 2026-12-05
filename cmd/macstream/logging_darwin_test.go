@@ -30,6 +30,11 @@ func TestLoggedBus(t *testing.T) {
 	if !strings.Contains(string(data), "0x7E0  → 09 02  ← 49 02 01") {
 		t.Fatalf("log = %q", data)
 	}
+	logWiCAN(`{"cmd":"22101A"}`, "758 03 62 10 1A 00\r", nil)
+	data, _ = os.ReadFile(path)
+	if !strings.Contains(string(data), `WiCAN  → {"cmd":"22101A"}  ← "758 03 62 10 1A 00"`) {
+		t.Fatalf("log = %q", data)
+	}
 	if _, ok := unwrap(loggedBus{&wican.Client{}}).(*wican.Client); !ok {
 		t.Fatal("unwrap lost the WiCAN client")
 	}

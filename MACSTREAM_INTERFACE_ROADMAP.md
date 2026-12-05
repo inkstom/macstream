@@ -43,7 +43,7 @@ Done. See **Live Data** under In place.
 
 ## Phase 3: sessions and history
 
-Done. See **Saved Data** under In place. Not built yet: deleting or renaming a saved session in the app. Remove files from the Sessions folder in Finder for now.
+Done. See **Saved Data** under In place. **Edit → Move to Trash** (⌘⌫ while the list has focus) or the list's right-click menu moves sessions to the Trash, where Finder can put them back. Renaming isn't built; the file name is the time and kind.
 
 ## Phase 4: vehicle and app settings
 
@@ -51,21 +51,22 @@ Done. See **Select Vehicle**, **Settings** and **Getting started** under In plac
 
 - Model and engine decode. They come from Toyota's VIN tables (positions 4–8), which we don't have a source for.
 - Per-vehicle module address profiles. **Another vehicle** uses the existing generic OBD-II and UDS module list.
-- Logging of the WiCAN-only reads (Main Body, Signal Map, Customize), which call the adapter directly.
+
+The WiCAN-only reads (Main Body, Signal Map, Customize) are now logged too: each line holds the WiCAN command and the raw text the adapter printed.
 
 ## Phase 5: utilities (write paths, gated)
 
-| Utility | Gate |
+| Utility | Status |
 | --- | --- |
-| Clear trouble codes (mode 04 / UDS 0x14) | Confirmation sheet, engine off, rescan afterwards to show the result. |
-| Readiness monitors (mode 01 PID 01) | Read-only. Can ship in phase 1 if the adapter allows. |
-| CAN bus check | Read-only. Passive listen on WiCAN with a per-ID frame rate table. |
-| Active tests on the truck | Each test is validated on the demo first, then once on the truck with a person watching. Each test has a stop button and a timeout. |
-| Battery and module voltage monitor | Read-only. Shown in the status bar during long operations. |
+| Clear trouble codes (mode 04 / UDS 0x14) | Done. **Clear Codes…** on Trouble Codes lists each module from the last scan that reported codes. The sheet explains what clearing erases and needs a Park, engine off, ignition on confirmation. MacStream then reads engine speed and stops if the engine is running. It clears each chosen module, scans again and reads readiness. The adapters admit only these two writes besides the reads. Not tried on the truck yet. |
+| Readiness monitors (mode 01 PID 01) | Done. **Utilities** shows the check engine lamp, the emissions code count and each supported monitor as **COMPLETE** or **INCOMPLETE**. |
+| CAN bus check | Done. **Utilities → Listen 10 Seconds** reads the WiCAN CAN monitor (`/ws/can` on the connected adapter's address) and lists frames, rate and changing bytes per ID. Nothing is sent on the bus. The demo uses simulated traffic. Not tried over Wi-Fi yet; the USB address was the only one tested before. |
+| Active tests on the truck | Not started. The lamp and blower tests still run only in the demo. Each needs a qualified definition from the Techstream catalog, then one run on the truck with a person watching, a stop button and a timeout. |
+| Battery and module voltage monitor | Done. Control module voltage (PID 0x42) is read on connecting, before each health check and code clear, and with every Live Data sample. It shows in the status bar and on **Utilities**, in orange below 12 V or above 15 V. |
 
 ## Polish to finish along the way
 
-- App icon and About window with the build and driver versions.
-- Check light mode, Increase Contrast and VoiceOver on every page. Sidebar rows and search results already have accessible names.
-- Keep window size, sidebar width and the last page between launches.
-- Show an empty state on every page that says what to connect and what the page will show.
+- Done: app icon (drawn by `script/make_icon.swift`) and **About MacStream**, with the build commit, Go version and the J2534 and Mini-VCI driver libraries MacStream would load.
+- Done: the window size and position, sidebar width and last page come back at the next launch.
+- Done: every page says what to connect and what it will show when there's no session.
+- Light mode checked on Home, Trouble Codes, Live Data, Signal Map, ECU Evidence and Saved Data. The Live Data grid drew every line after the first in label gray; fixed. With Increase Contrast on, status chips get a border in their own color. The adapter pop-up, Live Data view switch and the Settings controls now have accessible names; sidebar rows, search results, Signal Map info buttons and icon links already had them. Still to do: a VoiceOver pass on every page, and checking Increase Contrast in the app.

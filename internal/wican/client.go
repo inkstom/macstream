@@ -21,6 +21,8 @@ type Client struct {
 	base     string
 	http     *http.Client
 	Firmware string
+	// Log, when set, sees each Main Body and Signal Map command: they bypass Request, so a wrapping bus can't.
+	Log func(command, raw string, err error)
 }
 
 func Open(address string) (*Client, error) {
@@ -117,8 +119,8 @@ func (c *Client) call(method, path string, payload []byte, result any) error {
 }
 
 func (c *Client) Request(address uint32, payload ...byte) ([]byte, error) {
-	if !diagnosticRead(address, payload) {
-		return nil, errors.New("request is outside the supported diagnostic reads")
+	if !diagnosticAllowed(address, payload) {
+		return nil, errors.New("request is outside the supported diagnostic services")
 	}
 	if payload[0] == 0x01 {
 		return c.readStandardPID(payload[1])
@@ -357,7 +359,11 @@ func (c *Client) mainBodyRequest(init string, service byte, identifier []byte, d
 		Raw     string
 		Error   string
 	}
-	if err := c.call(http.MethodPost, "/api/autopid/test", request, &reply); err != nil {
+	err := c.call(http.MethodPost, "/api/autopid/test", request, &reply)
+	if c.Log != nil {
+		c.Log(string(request), reply.Raw, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(reply.Payload) == "" && strings.EqualFold(strings.TrimSpace(reply.Raw), "NO DATA") {
@@ -413,7 +419,11 @@ func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
 	}
 	request := fmt.Appendf(nil, `{"cmd":"22%04X","init":%q,"type":"specific"}`, id, init)
 	var reply struct{ Raw string }
-	if err := c.call(http.MethodPost, "/api/autopid/test", request, &reply); err != nil {
+	err := c.call(http.MethodPost, "/api/autopid/test", request, &reply)
+	if c.Log != nil {
+		c.Log(string(request), reply.Raw, err)
+	}
+	if err != nil {
 		return nil, err
 	}
 	data, err := isoTPPayload(reply.Raw, rx, extended)
@@ -546,14 +556,16 @@ func parseMainBodyReply(service byte, identifier []byte, response string) ([]byt
 	return nil, fmt.Errorf("unexpected Main Body reply for %02X %X", service, identifier)
 }
 
-func diagnosticRead(address uint32, data []byte) bool {
+// diagnosticAllowed admits the reads diag.Session makes plus one write: clearing trouble codes
+// (mode 04, UDS 0x14 all groups), which MacStream sends only after its confirmation sheet.
+func diagnosticAllowed(address uint32, data []byte) bool {
 	if address == 0x7E0 {
 		return len(data) == 2 && (data[0] == 0x01 || (data[0] == 0x09 && data[1] == 0x02)) ||
-			len(data) == 1 && (data[0] == 0x03 || data[0] == 0x07 || data[0] == 0x0A)
+			len(data) == 1 && (data[0] == 0x03 || data[0] == 0x07 || data[0] == 0x0A || data[0] == 0x04)
 	}
 	switch address {
 	case 0x780, 0x7B0, 0x7C0, 0x7D2:
-		return bytes.Equal(data, []byte{0x19, 0x02, 0xFF})
+		return bytes.Equal(data, []byte{0x19, 0x02, 0xFF}) || bytes.Equal(data, []byte{0x14, 0xFF, 0xFF, 0xFF})
 	}
 	return false
 }
