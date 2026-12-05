@@ -7,7 +7,10 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 - Sidebar navigation with **Home**, **Diagnostics** and **2023 Tundra** groups, ⌘1–⌘9 in the **Go** menu, and the page name in the window subtitle.
 - **Home** shows the vehicle session, a health check summary (modules, modules with codes, trouble codes) and quick access to each page. **Run Health Check** opens **Trouble Codes** and scans.
 - Toolbar search (⌘F) across pages, trouble codes from the last scan, vehicle options, 239 Signal Map records and 45 Catalog operations. Every word must match. A result opens its page with the option selected or the list filtered.
-- **Signal Map** lists every known record before the first read and has a filter field.
+- **Signal Map** lists every known record before the first read and has a filter field. Each module heading labels the **Value** and **Evidence** columns, and evidence chips share one fixed width.
+- **Home** has an **ECU list** from the last scan: one row per module with **OK**, a code count, **NO RESPONSE** or **ERROR**.
+- Search scopes `code:`, `did:` (or `id:`) and `module:`, plus **Recent Searches** in the search field menu. A search is saved there when you open one of its results.
+- Cross-links: a Signal Map record opens its Catalog entry. A Catalog entry opens its Signal Map record or Customize option. A Customize option opens its Catalog entry.
 - A status bar shows session state, a busy spinner, the adapter and the VIN.
 
 ## Rules for new screens
@@ -21,12 +24,11 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 
 | Feature | Where | Notes |
 | --- | --- | --- |
-| ECU list on Home | Home | One row per module with OK, codes or no response, like Techstream's Health Check list. Built from the last scan. |
 | Trouble code descriptions | Trouble Codes | Generic SAE J2012 descriptions for P, C, B and U codes, with an expandable row for status bits. Toyota-specific text only where we have a source. |
 | Command palette | ⌘K | Same index as search, plus actions: **Run Health Check**, **Read All**, **Start Live Data**, **Copy Report**, **Try Demo**. |
-| Search scopes | Toolbar search | `code:`, `did:`, `module:` prefixes, plus recent searches in the search field menu. |
 | Record inspector | Right-hand pane on Signal Map and Catalog | DID, module, raw bytes, decoded states, evidence notes, and value history across reads in this session. |
-| Cross-links | Signal Map ↔ Catalog ↔ Customize | Show each record's catalog entry, the setting that uses its DID, and its Home Assistant entity name. |
+| Home Assistant links | Signal Map, Catalog | Show each record's Home Assistant entity name next to the existing cross-links. |
+| Customize option list | Customize | Replace the toggle buttons with a source list that matches the sidebar. |
 
 ## Phase 2: Live Data that matches the reference
 

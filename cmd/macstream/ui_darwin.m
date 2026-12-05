@@ -74,19 +74,44 @@ static NSString *String(id value) {
 static NSView *Chip(NSString *value) {
     NSColor *color = NSColor.secondaryLabelColor;
     if ([@[@"PASS", @"OK", @"READ OK", @"CLOSED", @"LOCKED", @"VERIFIED", @"CONNECTED"] containsObject:value]) color = NSColor.systemGreenColor;
-    if ([@[@"OPEN", @"UNLOCKED", @"PROBE", @"READ PROBE", @"PARTIAL", @"SEGMENTED"] containsObject:value] ||
-        [value hasPrefix:@"NRC "]) color = NSColor.systemOrangeColor;
+    if ([@[@"OPEN", @"UNLOCKED", @"PROBE", @"READ PROBE", @"PARTIAL", @"SEGMENTED", @"ERROR"] containsObject:value] ||
+        [value hasPrefix:@"NRC "] || [value hasSuffix:@" CODE"] || [value hasSuffix:@" CODES"]) color = NSColor.systemOrangeColor;
     if ([@[@"ON", @"DEMO"] containsObject:value]) color = NSColor.controlAccentColor;
     if ([value isEqualToString:@"FAIL"]) color = NSColor.systemRedColor;
     NSTextField *text = Label(value, 11, NSFontWeightSemibold, color);
     text.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightSemibold];
+    text.alignment = NSTextAlignmentCenter;
     NSBox *box = [NSBox new];
     box.boxType = NSBoxCustom;
     box.cornerRadius = 5;
     box.borderWidth = 0;
+    box.contentViewMargins = NSZeroSize; // NSBox adds 5 pt on every side by default, which made chips taller than a table row.
     box.fillColor = [color colorWithAlphaComponent:0.12];
     Fill(box.contentView, text, 3, 7);
     return box;
+}
+
+// A fixed-width column cell so chips line up from row to row. Empty status leaves the column blank.
+static NSView *ChipCell(NSString *status, CGFloat width) {
+    NSView *cell = [NSView new];
+    [cell.widthAnchor constraintEqualToConstant:width].active = YES;
+    if (status.length) Fill(cell, Chip(status), 0, 0);
+    return cell;
+}
+
+// Only confirmed and in-progress readings get a chip; the rest answered but have no confirmed meaning yet.
+static NSView *EvidenceCell(NSString *evidence) {
+    BOOL shown = [evidence isEqualToString:@"VERIFIED"] || [evidence isEqualToString:@"PROBE"];
+    return ChipCell(shown ? evidence : @"", 82);
+}
+
+static NSView *HeaderCell(NSString *title, CGFloat width) {
+    NSTextField *label = Label(title, 11, NSFontWeightSemibold, NSColor.secondaryLabelColor);
+    label.alignment = NSTextAlignmentCenter;
+    NSView *cell = [NSView new];
+    [cell.widthAnchor constraintEqualToConstant:width].active = YES;
+    Fill(cell, label, 0, 0);
+    return cell;
 }
 
 static NSString *BodyValue(NSString *reading) {
@@ -196,6 +221,14 @@ static NSArray<NSDictionary *> *Pages(void) {
     ];
 }
 
+// A borderless button that opens another page; destination holds row and optional select or filter.
+@interface LinkButton : NSButton
+@property NSDictionary *destination;
+@end
+
+@implementation LinkButton
+@end
+
 @interface ScrollDocument : NSView
 @end
 
@@ -276,6 +309,12 @@ static NSScrollView *Scroller(void) {
 @property NSTableView *sidebar;
 @property NSSearchToolbarItem *searchItem;
 @property NSArray<NSDictionary *> *signalEntries;
+@property NSSet<NSString *> *signalIDs;
+@property NSDictionary<NSString *, NSString *> *catalogTitles;
+@property NSDictionary<NSString *, NSNumber *> *settingIndexes;
+@property NSStackView *ecuList;
+@property NSArray *renderedModules;
+@property LinkButton *settingCatalogLink;
 @property NSMutableArray<NSDictionary *> *searchResults;
 @property NSMutableArray<NSView *> *searchRows;
 @property NSSearchField *signalMapFilter;
@@ -487,6 +526,14 @@ static Dashboard *dashboard;
         self.searchItem.searchField.target = self;
         self.searchItem.searchField.action = @selector(globalSearchChanged:);
         self.searchItem.preferredWidthForSearchField = 280;
+        NSMenu *menu = [NSMenu new];
+        NSArray *recents = @[@[@"Recent Searches", @(NSSearchFieldRecentsTitleMenuItemTag)], @[@"", @(NSSearchFieldRecentsMenuItemTag)],
+                             @[@"No Recent Searches", @(NSSearchFieldNoRecentsMenuItemTag)], @[@"Clear Recent Searches", @(NSSearchFieldClearRecentsMenuItemTag)]];
+        for (NSArray *item in recents) [menu addItemWithTitle:item[0] action:nil keyEquivalent:@""].tag = [item[1] integerValue];
+        [menu addItem:NSMenuItem.separatorItem];
+        for (NSString *tip in @[@"Narrow a search:", @"code:P0420", @"did:0x101A", @"module:engine"]) [menu addItemWithTitle:tip action:nil keyEquivalent:@""].enabled = NO;
+        self.searchItem.searchField.searchMenuTemplate = menu;
+        self.searchItem.searchField.recentsAutosaveName = @"MacStreamRecentSearches";
         return self.searchItem;
     }
     NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:identifier];
@@ -547,6 +594,55 @@ static Dashboard *dashboard;
 
 - (void)goToPage:(id)sender { [self showPage:[sender tag]]; }
 
+// Signal list, catalog and vehicle options, plus the ID maps that link them to each other.
+- (void)loadReferenceData {
+    if (self.signalEntries) return;
+    self.signalEntries = JSONItems(macstream_signals());
+    self.catalogEntries = JSONItems(macstream_catalog());
+    self.settingsEntries = JSONItems(macstream_settings());
+    self.settingDrafts = [NSMutableDictionary new];
+    NSMutableSet *signals = [NSMutableSet new];
+    for (NSDictionary *entry in self.signalEntries) [signals addObject:String(entry[@"id"])];
+    self.signalIDs = signals;
+    NSMutableDictionary *catalog = [NSMutableDictionary new];
+    for (NSDictionary *entry in self.catalogEntries) catalog[String(entry[@"id"])] = String(entry[@"title"]);
+    self.catalogTitles = catalog;
+    NSMutableDictionary *settings = [NSMutableDictionary new];
+    [self.settingsEntries enumerateObjectsUsingBlock:^(NSDictionary *entry, NSUInteger index, BOOL *stop) {
+        NSUInteger did = [entry[@"did"] unsignedIntegerValue];
+        if (did) settings[[NSString stringWithFormat:@"0x%04lX", (unsigned long)did]] = @(index);
+    }];
+    self.settingIndexes = settings;
+}
+
+- (LinkButton *)link:(NSString *)symbol label:(NSString *)label to:(NSDictionary *)destination {
+    LinkButton *button = [LinkButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil]
+        target:self action:@selector(openLink:)];
+    button.bordered = NO;
+    button.destination = destination;
+    button.toolTip = label;
+    button.accessibilityLabel = label;
+    [button.widthAnchor constraintEqualToConstant:20].active = YES;
+    return button;
+}
+
+- (void)openLink:(LinkButton *)sender { [self openDestination:sender.destination]; }
+
+- (void)openDestination:(NSDictionary *)destination {
+    [self showPage:[destination[@"row"] integerValue]];
+    NSNumber *select = destination[@"select"];
+    if (select && select.unsignedIntegerValue < self.settingButtons.count) [self selectCustomizeSetting:self.settingButtons[select.unsignedIntegerValue]];
+    NSString *filter = destination[@"filter"];
+    if (!filter) return;
+    if (self.tundraSection == 3) {
+        self.catalogSearch.stringValue = filter;
+        [self filterTundraCatalog];
+    } else if (self.tundraSection == 5) {
+        self.signalMapFilter.stringValue = filter;
+        [self signalMapFilterChanged:nil];
+    }
+}
+
 - (void)focusSearch:(id)sender { [self.searchItem beginSearchInteraction]; }
 
 - (void)runHealthCheck:(id)sender {
@@ -575,13 +671,25 @@ static Dashboard *dashboard;
     SetDocument(scroll, [self searchResultsFor:query]);
 }
 
-- (NSView *)searchResultsFor:(NSString *)query {
-    if (!self.signalEntries) self.signalEntries = JSONItems(macstream_signals());
-    if (!self.catalogEntries) self.catalogEntries = JSONItems(macstream_catalog());
-    if (!self.settingsEntries) {
-        self.settingsEntries = JSONItems(macstream_settings());
-        self.settingDrafts = [NSMutableDictionary new];
+// "code:", "did:" (or "id:") and "module:" limit the search to one field; anything else searches everything.
+- (NSView *)searchResultsFor:(NSString *)typed {
+    [self loadReferenceData];
+    NSString *query = typed, *scope = nil;
+    NSRange colon = [typed rangeOfString:@":"];
+    if (colon.location != NSNotFound) {
+        NSString *prefix = [typed substringToIndex:colon.location].lowercaseString;
+        if ([@[@"code", @"did", @"id", @"module"] containsObject:prefix]) {
+            scope = [prefix isEqualToString:@"id"] ? @"did" : prefix;
+            query = Trimmed([typed substringFromIndex:colon.location + 1]);
+        }
     }
+    // The text to match for the active scope, or nil when this kind of result has no such field.
+    NSString *(^pick)(NSString *, NSString *, NSString *, NSString *) = ^NSString *(NSString *all, NSString *code, NSString *did, NSString *module) {
+        if (!scope) return all;
+        if ([scope isEqualToString:@"code"]) return code;
+        return [scope isEqualToString:@"did"] ? did : module;
+    };
+    BOOL (^hit)(NSString *) = ^BOOL(NSString *text) { return text && Matches(text, query); };
     NSMutableArray *sections = [NSMutableArray new];
     NSMutableArray *found = [NSMutableArray new];
     void (^section)(NSString *) = ^(NSString *name) {
@@ -589,38 +697,43 @@ static Dashboard *dashboard;
         [found removeAllObjects];
     };
     [self.pages enumerateObjectsUsingBlock:^(NSDictionary *page, NSUInteger row, BOOL *stop) {
-        if (page[@"title"] && Matches([NSString stringWithFormat:@"%@ %@ %@", page[@"title"], page[@"summary"], page[@"keywords"]], query))
+        if (page[@"title"] && hit(pick([NSString stringWithFormat:@"%@ %@ %@", page[@"title"], page[@"summary"], page[@"keywords"]], nil, nil, nil)))
             [found addObject:@{@"title": page[@"title"], @"detail": page[@"summary"], @"row": @(row)}];
     }];
     section(@"Pages");
     NSInteger codes = [self rowForTitle:@"Trouble Codes"];
     for (NSDictionary *module in Items(self.state[@"Modules"])) {
         for (NSDictionary *code in Items(module[@"Codes"])) {
-            NSString *detail = [NSString stringWithFormat:@"%@  ·  %@", String(module[@"Name"]), String(code[@"Status"])];
-            if (Matches([String(code[@"Code"]) stringByAppendingFormat:@" %@", detail], query))
-                [found addObject:@{@"title": String(code[@"Code"]), @"detail": detail, @"row": @(codes)}];
+            NSString *name = String(code[@"Code"]), *detail = [NSString stringWithFormat:@"%@  ·  %@", String(module[@"Name"]), String(code[@"Status"])];
+            if (hit(pick([name stringByAppendingFormat:@" %@", detail], name, nil, String(module[@"Name"]))))
+                [found addObject:@{@"title": name, @"detail": detail, @"row": @(codes)}];
         }
     }
     section(@"Trouble codes from the last scan");
     NSInteger customize = [self rowForTitle:@"Customize"];
     [self.settingsEntries enumerateObjectsUsingBlock:^(NSDictionary *entry, NSUInteger index, BOOL *stop) {
         NSString *title = String(entry[@"title"]), *group = String(entry[@"group"]);
-        if (Matches([NSString stringWithFormat:@"%@ %@ %@", title, group, String(entry[@"description"])], query))
-            [found addObject:@{@"title": title, @"detail": [@"Customize  ·  " stringByAppendingString:group], @"row": @(customize), @"select": @(index)}];
+        NSUInteger did = [entry[@"did"] unsignedIntegerValue];
+        NSString *identifier = did ? [NSString stringWithFormat:@"0x%04lX", (unsigned long)did] : String(entry[@"reference"]);
+        if (hit(pick([NSString stringWithFormat:@"%@ %@ %@ %@", title, group, identifier, String(entry[@"description"])], nil, identifier, nil)))
+            [found addObject:@{@"title": title, @"detail": [NSString stringWithFormat:@"Customize  ·  %@  ·  %@", group, identifier],
+                               @"row": @(customize), @"select": @(index)}];
     }];
     section(@"Vehicle options");
     NSInteger signals = [self rowForTitle:@"Signal Map"];
     for (NSDictionary *entry in self.signalEntries) {
-        NSString *detail = [NSString stringWithFormat:@"%@  ·  %@", String(entry[@"ecu"]), String(entry[@"id"])];
-        if (Matches([NSString stringWithFormat:@"%@ %@ %@", String(entry[@"name"]), detail, String(entry[@"status"])], query))
+        NSString *identifier = String(entry[@"id"]), *ecu = String(entry[@"ecu"]);
+        NSString *detail = [NSString stringWithFormat:@"%@  ·  %@", ecu, identifier];
+        if (hit(pick([NSString stringWithFormat:@"%@ %@ %@", String(entry[@"name"]), detail, String(entry[@"status"])], nil, identifier, ecu)))
             [found addObject:@{@"title": String(entry[@"name"]), @"detail": detail, @"row": @(signals),
-                               @"filter": String(entry[@"id"]), @"chip": String(entry[@"status"])}];
+                               @"filter": identifier, @"chip": String(entry[@"status"])}];
     }
     section(@"Signal Map records");
     NSInteger catalog = [self rowForTitle:@"Catalog"];
     for (NSDictionary *entry in self.catalogEntries) {
-        NSString *detail = [NSString stringWithFormat:@"%@  ·  %@  ·  %@", String(entry[@"system"]), String(entry[@"kind"]), String(entry[@"id"])];
-        if (Matches([NSString stringWithFormat:@"%@ %@ %@", String(entry[@"title"]), detail, String(entry[@"status"])], query))
+        NSString *identifier = String(entry[@"id"]), *system = String(entry[@"system"]);
+        NSString *detail = [NSString stringWithFormat:@"%@  ·  %@  ·  %@", system, String(entry[@"kind"]), identifier];
+        if (hit(pick([NSString stringWithFormat:@"%@ %@ %@", String(entry[@"title"]), detail, String(entry[@"status"])], nil, identifier, system)))
             [found addObject:@{@"title": String(entry[@"title"]), @"detail": detail, @"row": @(catalog),
                                @"filter": String(entry[@"title"]), @"chip": String(entry[@"status"])}];
     }
@@ -631,9 +744,10 @@ static Dashboard *dashboard;
     NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
     NSUInteger total = 0;
     for (NSArray *group in sections) total += [group[1] count];
-    FullWidth(list, Label([NSString stringWithFormat:@"%lu %@ for “%@”", (unsigned long)total, total == 1 ? @"result" : @"results", query],
+    FullWidth(list, Label([NSString stringWithFormat:@"%lu %@ for “%@”", (unsigned long)total, total == 1 ? @"result" : @"results", typed],
         20, NSFontWeightSemibold, NSColor.labelColor));
-    if (!total) FullWidth(list, Note(@"Try a module, code, record ID such as 0x101A, or a word such as lock, window or blower."));
+    if (!total) FullWidth(list, Note(@"Try a module, code, record ID such as 0x101A, or a word such as lock, window or blower. "
+                                     "Narrow a search with code:, did: or module:, as in module:engine."));
     NSUInteger limit = 25;
     for (NSArray *group in sections) {
         NSArray *items = group[1];
@@ -655,11 +769,7 @@ static Dashboard *dashboard;
             open.bordered = NO;
             open.tag = self.searchResults.count;
             open.accessibilityLabel = [@"Open " stringByAppendingString:result[@"title"]];
-            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 10, @[labels, Spacer()]);
-            NSString *chip = result[@"chip"];
-            if ([chip isEqualToString:@"VERIFIED"] || [chip isEqualToString:@"PROBE"]) [line addArrangedSubview:Chip(chip)];
-            [line addArrangedSubview:open];
-            NSView *card = Card(line);
+            NSView *card = Card(Stack(NSUserInterfaceLayoutOrientationHorizontal, 10, @[labels, Spacer(), EvidenceCell(result[@"chip"]), open]));
             [card addGestureRecognizer:[[NSClickGestureRecognizer alloc] initWithTarget:self action:@selector(openSearchResult:)]];
             [self.searchResults addObject:result];
             [self.searchRows addObject:card];
@@ -673,19 +783,13 @@ static Dashboard *dashboard;
 - (void)openSearchResult:(id)sender {
     NSUInteger index = [sender isKindOfClass:NSGestureRecognizer.class] ? [self.searchRows indexOfObject:[sender view]] : (NSUInteger)[sender tag];
     if (index >= self.searchResults.count) return;
-    NSDictionary *result = self.searchResults[index];
-    [self showPage:[result[@"row"] integerValue]];
-    NSNumber *select = result[@"select"];
-    if (select && select.unsignedIntegerValue < self.settingButtons.count) [self selectCustomizeSetting:self.settingButtons[select.unsignedIntegerValue]];
-    NSString *filter = result[@"filter"];
-    if (!filter) return;
-    if (self.tundraSection == 3) {
-        self.catalogSearch.stringValue = filter;
-        [self filterTundraCatalog];
-    } else if (self.tundraSection == 5) {
-        self.signalMapFilter.stringValue = filter;
-        [self signalMapFilterChanged:nil];
-    }
+    // A search that led somewhere is worth keeping in the field's Recent Searches menu.
+    NSSearchField *field = self.searchItem.searchField;
+    NSString *query = Trimmed(field.stringValue);
+    NSMutableArray *recent = [NSMutableArray arrayWithObject:query];
+    for (NSString *previous in field.recentSearches) if (![previous isEqualToString:query] && recent.count < 8) [recent addObject:previous];
+    field.recentSearches = recent;
+    [self openDestination:self.searchResults[index]];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
@@ -795,6 +899,13 @@ static Dashboard *dashboard;
     self.overview = Stack(NSUserInterfaceLayoutOrientationVertical, 14, @[]);
     FullWidth(self.overview, Row(Card(session), Card(health)));
     FullWidth(self.overview, Row(Card(form), Card(quick)));
+    self.ecuList = Stack(NSUserInterfaceLayoutOrientationVertical, 4, @[]);
+    self.renderedModules = nil;
+    NSStackView *ecu = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[]);
+    FullWidth(ecu, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"ECU list"), Spacer(),
+        [self link:@"chevron.right" label:@"Open Trouble Codes" to:@{@"row": @([self rowForTitle:@"Trouble Codes"])}]]));
+    FullWidth(ecu, self.ecuList);
+    FullWidth(self.overview, Card(ecu));
     [self driverChanged:nil];
 }
 
@@ -925,6 +1036,34 @@ static Dashboard *dashboard;
     self.codeCount.stringValue = modules.count ? @(codes).stringValue : @"—";
     self.codeCount.textColor = codes ? NSColor.systemOrangeColor : NSColor.labelColor;
     self.healthScan.enabled = connected && ![self.state[@"Busy"] boolValue];
+    if (![modules isEqualToArray:self.renderedModules]) {
+        self.renderedModules = modules;
+        ClearRows(self.ecuList);
+        if (!modules.count) FullWidth(self.ecuList, Note(@"Run a health check to list each module and its result."));
+        NSMutableArray<NSView *> *cells = [NSMutableArray new];
+        for (NSDictionary *module in modules) {
+            NSUInteger count = Items(module[@"Codes"]).count;
+            NSString *result = String(module[@"Result"]);
+            // Result strings come from diag.result and diag.ErrNoReply.
+            NSString *chip = count ? [NSString stringWithFormat:@"%lu %@", (unsigned long)count, count == 1 ? @"CODE" : @"CODES"]
+                : [result isEqualToString:@"No codes reported"] ? @"OK" : [result isEqualToString:@"no ECU response"] ? @"NO RESPONSE" : @"ERROR";
+            NSTextField *name = Label(String(module[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor);
+            name.lineBreakMode = NSLineBreakByTruncatingTail;
+            [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+            NSTextField *address = Label(String(module[@"Address"]), 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
+            address.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+            NSView *status = ChipCell(chip, 96);
+            status.toolTip = result;
+            NSStackView *cell = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[name, address, Spacer(), status]);
+            [cell.heightAnchor constraintEqualToConstant:24].active = YES;
+            [cells addObject:cell];
+        }
+        for (NSUInteger i = 0; i < cells.count; i += 2) {
+            NSStackView *pair = Stack(NSUserInterfaceLayoutOrientationHorizontal, 28, @[cells[i], i + 1 < cells.count ? cells[i + 1] : [NSView new]]);
+            pair.distribution = NSStackViewDistributionFillEqually;
+            FullWidth(self.ecuList, pair);
+        }
+    }
     NSString *details = String(self.state[@"Details"]);
     if (details.length == 0) {
         NSString *driver = self.driver.selectedItem.representedObject;
@@ -1017,10 +1156,7 @@ static Dashboard *dashboard;
 }
 
 - (NSView *)tundraCustomize {
-    if (!self.settingsEntries) {
-        self.settingsEntries = JSONItems(macstream_settings());
-        self.settingDrafts = [NSMutableDictionary new];
-    }
+    [self loadReferenceData];
     self.shownSettingKey = nil;
     self.settingTitle = Note(@"");
     self.settingTitle.font = [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold];
@@ -1040,7 +1176,8 @@ static Dashboard *dashboard;
     self.settingApply = [NSButton buttonWithTitle:@"Apply to Truck" target:self action:@selector(applyCustomizeSetting:)];
 
     NSStackView *inspector = Stack(NSUserInterfaceLayoutOrientationVertical, 12, @[]);
-    [inspector addArrangedSubview:self.settingReference];
+    self.settingCatalogLink = [self link:@"books.vertical" label:@"Open in Catalog" to:@{}];
+    [inspector addArrangedSubview:Stack(NSUserInterfaceLayoutOrientationHorizontal, 4, @[self.settingReference, self.settingCatalogLink])];
     FullWidth(inspector, self.settingTitle);
     FullWidth(inspector, self.settingDescription);
     FullWidth(inspector, self.settingCurrent);
@@ -1140,6 +1277,9 @@ static Dashboard *dashboard;
         self.settingDescription.stringValue = String(entry[@"description"]);
         NSString *reference = did ? [NSString stringWithFormat:@"Main Body · 0x%04lX", (unsigned long)did] : String(entry[@"reference"]);
         self.settingReference.stringValue = [NSString stringWithFormat:@"%@  ·  %@", String(entry[@"group"]), reference];
+        NSString *catalogTitle = did ? self.catalogTitles[[NSString stringWithFormat:@"0x%04lX", (unsigned long)did]] : nil;
+        self.settingCatalogLink.hidden = !catalogTitle;
+        if (catalogTitle) self.settingCatalogLink.destination = @{@"row": @([self rowForTitle:@"Catalog"]), @"filter": catalogTitle};
         [self.settingChoice removeAllItems];
         [self.settingChoice addItemsWithTitles:choices];
         self.settingChoicesText.stringValue = [NSString stringWithFormat:@"Choices · %@", [choices componentsJoinedByString:@"  /  "]];
@@ -1259,11 +1399,11 @@ static Dashboard *dashboard;
 }
 
 - (void)updateTundraSignalMap:(BOOL)available busy:(BOOL)busy {
+    [self loadReferenceData];
     NSArray *rows = Items(self.state[@"SignalMap"]);
     BOOL read = rows.count > 0;
     if (!read) {
         // Before the first read, list the records that will be read so the filter and search links have something to show.
-        if (!self.signalEntries) self.signalEntries = JSONItems(macstream_signals());
         NSMutableArray *known = [NSMutableArray arrayWithCapacity:self.signalEntries.count];
         for (NSDictionary *entry in self.signalEntries) {
             [known addObject:@{@"Module": String(entry[@"ecu"]), @"Evidence": String(entry[@"status"]),
@@ -1305,8 +1445,13 @@ static Dashboard *dashboard;
         if (filter.length && !Matches([NSString stringWithFormat:@"%@ %@ %@", String(row[@"Module"]), String(row[@"Name"]), String(row[@"Evidence"])], filter)) continue;
         if (![String(row[@"Module"]) isEqualToString:module]) {
             module = String(row[@"Module"]);
-            NSTextField *header = Label(module, 14, NSFontWeightSemibold, NSColor.labelColor);
-            [list addArrangedSubview:header];
+            // Each module heading doubles as the column header for its rows.
+            NSStackView *header = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
+                Label(module, 14, NSFontWeightSemibold, NSColor.labelColor), Spacer(),
+                Label(@"Value", 11, NSFontWeightSemibold, NSColor.secondaryLabelColor), HeaderCell(@"Evidence", 82), ChipCell(@"", 20)
+            ]);
+            if (list.arrangedSubviews.count) [list setCustomSpacing:16 afterView:list.arrangedSubviews.lastObject];
+            FullWidth(list, header);
             [list setCustomSpacing:4 afterView:header];
         }
         NSTextField *name = Label(String(row[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor);
@@ -1319,11 +1464,12 @@ static Dashboard *dashboard;
             bytes.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
             value = bytes;
         }
-        NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[name, Spacer(), value]);
-        // Only confirmed and in-progress readings get a chip; the rest answered but have no confirmed meaning yet.
-        NSString *evidence = String(row[@"Evidence"]);
-        if ([evidence isEqualToString:@"VERIFIED"] || [evidence isEqualToString:@"PROBE"]) [line addArrangedSubview:Chip(evidence)];
-        [line.heightAnchor constraintEqualToConstant:24].active = YES; // Same row height with or without a chip.
+        NSString *identifier = [String(row[@"Name"]) componentsSeparatedByString:@" · "].firstObject;
+        NSString *catalogTitle = self.catalogTitles[identifier];
+        NSView *catalogLink = catalogTitle ? [self link:@"books.vertical" label:[@"Open in Catalog: " stringByAppendingString:catalogTitle]
+                                                   to:@{@"row": @([self rowForTitle:@"Catalog"]), @"filter": catalogTitle}] : ChipCell(@"", 20);
+        NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[name, Spacer(), value, EvidenceCell(String(row[@"Evidence"])), catalogLink]);
+        [line.heightAnchor constraintEqualToConstant:24].active = YES;
         NSStackView *item = Stack(NSUserInterfaceLayoutOrientationVertical, 2, @[]);
         FullWidth(item, line);
         if (change.length) {
@@ -1340,7 +1486,7 @@ static Dashboard *dashboard;
 }
 
 - (NSView *)tundraCatalog {
-    if (!self.catalogEntries) self.catalogEntries = JSONItems(macstream_catalog());
+    [self loadReferenceData];
     self.catalogSearch = [NSSearchField new];
     self.catalogSearch.placeholderString = @"Search systems, operations or IDs";
     self.catalogSearch.accessibilityLabel = @"Search diagnostic catalog";
@@ -1379,7 +1525,16 @@ static Dashboard *dashboard;
         FullWidth(labels, name);
         FullWidth(labels, Note(detail));
         [labels setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-        FullWidth(rows, Card(Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[labels, Spacer(), Chip(status)])));
+        NSView *link = ChipCell(@"", 20);
+        NSNumber *setting = self.settingIndexes[identifier];
+        if ([self.signalIDs containsObject:identifier]) {
+            link = [self link:@"point.3.connected.trianglepath.dotted" label:[NSString stringWithFormat:@"Open %@ in Signal Map", identifier]
+                           to:@{@"row": @([self rowForTitle:@"Signal Map"]), @"filter": identifier}];
+        } else if (setting) {
+            link = [self link:@"slider.horizontal.3" label:[@"Open in Customize: " stringByAppendingString:title]
+                           to:@{@"row": @([self rowForTitle:@"Customize"]), @"select": setting}];
+        }
+        FullWidth(rows, Card(Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[labels, Spacer(), ChipCell(status, 104), link])));
         count++;
     }
     if (!count) FullWidth(rows, Card(Note(@"No matches. Try a system name, operation, or ID.")));
