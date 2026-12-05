@@ -173,7 +173,7 @@ With WiCAN Pro firmware `6.0.0-beta.5` over USB, the engine running and then the
 
 Unconfirmed: `0x726`, `0x790`, `0x791`, `0x7B3`, `0x7D0` and gateway targets `1E`, `2A`, `2B`, `6B`, `6C`, `70`, `79`, `7A`, `7C`, `AE` and `E9`. Gateway targets `90`–`93`, `A5`, `A6`, `AB`–`AD` and `EC` answered every request with `0x7F 0x12` or `0x11`.
 
-A full catalog pass returned data for 142 of 590 Main Body IDs and 200 of 721 Engine IDs. [MacStream's signal list](cmd/macstream/tundra_signals.json) keeps the 239 that describe current state, with the captured bytes as samples. It leaves out Customize records `0x2200`–`0x23FF`, Active Test IDs and the clock records `0x0102` and `0x0109`. A reply establishes that the ID answers. Its meaning still needs one controlled physical change. The raw captures are in the tundra repository under `captures/2026-12-04-module-scan`.
+A full catalog pass returned data for 142 of 590 Main Body IDs and 200 of 721 Engine IDs. [MacStream's signal list](cmd/macstream/tundra_signals.json) keeps the 239 that describe current state, with the captured bytes as samples. Each entry records its evidence status. State labels appear only where a controlled change on this truck confirmed them: the driver lock, rear glass and manual headlight switch. The other three locks share the driver lock's labels and stay USB RESPONSE until each is seen in both states. It leaves out Customize records `0x2200`–`0x23FF`, Active Test IDs and the clock records `0x0102` and `0x0109`. A reply establishes that the ID answers. Its meaning still needs one controlled physical change. The raw captures are in the tundra repository under `captures/2026-12-04-module-scan`.
 
 ## Glass and roof
 

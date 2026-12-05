@@ -43,6 +43,7 @@ type bodyReading struct {
 
 type evidenceReading struct {
 	Name, Status, Detail, Change string
+	Module, Evidence             string `json:",omitempty"`
 }
 
 type viewState struct {
@@ -81,7 +82,9 @@ var tundraSignals string
 // signalEntry is a Data List record that answered on the owner's truck on 2026-12-04.
 type signalEntry struct {
 	ECU, ID, Name, Sample string
-	DID                   uint16 `json:"-"`
+	Status                string            // VERIFIED, PROBE or USB RESPONSE
+	States                map[string]string // decoded labels by raw hex, only where the truck confirmed them
+	DID                   uint16            `json:"-"`
 }
 
 func loadSignalMap() []signalEntry {
@@ -114,6 +117,11 @@ func macstream_settings() *C.char {
 //export macstream_catalog
 func macstream_catalog() *C.char {
 	return C.CString(tundraCatalog)
+}
+
+//export macstream_signals
+func macstream_signals() *C.char {
+	return C.CString(tundraSignals)
 }
 
 //export macstream_action
@@ -552,8 +560,11 @@ func readSignalMap(bus *wican.Client, entries []signalEntry, again bool) []evide
 		} else if data, err = hex.DecodeString(entry.Sample); again && entry.DID == 0x1026 && entry.ECU == "Main Body" {
 			data = []byte{1} // Demo: the driver's door opens before the second read.
 		}
-		row := evidenceReading{Name: fmt.Sprintf("%s · %s · %s", entry.ECU, entry.ID, entry.Name)}
+		row := evidenceReading{Name: entry.ID + " · " + entry.Name, Module: entry.ECU, Evidence: entry.Status}
 		row.Status, row.Detail = readStatus(data, err)
+		if state, ok := entry.States[strings.ToUpper(hex.EncodeToString(data))]; ok && err == nil {
+			row.Detail = state + " · " + row.Detail
+		}
 		rows = append(rows, row)
 	}
 	return rows
@@ -562,12 +573,12 @@ func readSignalMap(bus *wican.Client, entries []signalEntry, again bool) []evide
 func compareEvidence(previous, current []evidenceReading) int {
 	byName := make(map[string]evidenceReading, len(previous))
 	for _, row := range previous {
-		byName[row.Name] = row
+		byName[row.Module+row.Name] = row
 	}
 	changes := 0
 	for i := range current {
 		row := &current[i]
-		old, ok := byName[row.Name]
+		old, ok := byName[row.Module+row.Name]
 		if !ok {
 			continue
 		}

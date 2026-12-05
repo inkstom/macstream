@@ -46,6 +46,15 @@ func TestSignalMapDemo(t *testing.T) {
 	if changes := compareEvidence(nil, first); changes != 0 || len(first) != len(entries) || first[0].Status != "READ OK" {
 		t.Fatalf("first demo read: %d rows, %d changes, %+v", len(first), changes, first[0])
 	}
+	decoded := false
+	for _, row := range first {
+		if row.Name == "0x101A · FL Door Lock Position Switch Status" {
+			decoded = row.Module == "Main Body" && row.Evidence == "VERIFIED" && row.Detail == "Unlocked · 01"
+		}
+	}
+	if !decoded {
+		t.Error("driver door lock did not decode as a verified Main Body reading")
+	}
 	second := readSignalMap(nil, entries, true)
 	if changes := compareEvidence(first, second); changes != 1 {
 		t.Fatalf("second demo read reported %d changes, want 1", changes)
