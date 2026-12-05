@@ -16,6 +16,7 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 - **Trouble Codes** explains each code's structure under the code: system, SAE generic or manufacturer specific, and the subsystem for P0 codes. UDS codes also show the failure type byte and ISO 14229 status bits. Per-code text is not shown, because we don't have a sourced list yet.
 - **Signal Map** has a record inspector. The info button or a click on a row opens it, and it shows the current and captured values, decoded states, the WiCAN parameter that publishes the record to Home Assistant, the values from each read in this session and a link to the Catalog entry.
 - **Customize** lists vehicle options in a source list that matches the sidebar.
+- **Live Data** overlays up to four readings on one graph. The time axis is labeled with the time each sample arrived, and a legend gives each reading's current value with units, plus its min, max and average for the visible window. **Table** lists every chosen reading with the same statistics. **Items** chooses the readings and remembers the choice per VIN. **Freeze** holds the window on screen while sampling continues. **Record…** writes every sample to a timestamped CSV file in a folder you choose.
 
 ## Rules for new screens
 
@@ -34,10 +35,7 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 
 ## Phase 2: Live Data that matches the reference
 
-- Overlay graph with up to four series, a shared time axis, units and a legend, plus a **Graph / Table** toggle.
-- An **Items** picker to choose which PIDs to show. The choice is saved per vehicle.
-- **Freeze** keeps the current window. **Record** writes timestamped CSV to a folder the user chooses.
-- Min, max and average per series for the visible window.
+Done. See **Live Data** under In place.
 
 ## Phase 3: sessions and history
 

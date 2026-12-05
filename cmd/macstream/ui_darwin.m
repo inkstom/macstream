@@ -273,40 +273,70 @@ static NSScrollView *Scroller(void) {
     return scroll;
 }
 
+static NSArray<NSColor *> *SeriesColors(void) {
+    return @[NSColor.systemBlueColor, NSColor.systemOrangeColor, NSColor.systemGreenColor, NSColor.systemPinkColor];
+}
+
+// Minimum, maximum and average of a series, or nil when it has no samples.
+static NSArray<NSNumber *> *SeriesStats(NSArray<NSNumber *> *values) {
+    if (!values.count) return nil;
+    double low = values[0].doubleValue, high = low, sum = 0;
+    for (NSNumber *value in values) {
+        low = MIN(low, value.doubleValue);
+        high = MAX(high, value.doubleValue);
+        sum += value.doubleValue;
+    }
+    return @[@(low), @(high), @(sum / values.count)];
+}
+
+// Overlay graph of up to four series on one time axis. Each series is scaled to its own range;
+// the legend beside it carries the units and values.
 @interface Plot : NSView
-@property NSArray<NSNumber *> *values;
+@property NSArray<NSArray<NSNumber *> *> *series;
+@property NSArray<NSNumber *> *ages; // seconds before the newest sample, oldest first, right-aligned like the series
 @end
 
 @implementation Plot
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
-    NSRect plot = NSInsetRect(self.bounds, 4, 6);
+    const NSUInteger capacity = 60;
+    NSRect plot = NSMakeRect(8, 22, NSWidth(self.bounds) - 16, NSHeight(self.bounds) - 30);
+    CGFloat dx = NSWidth(plot) / (capacity - 1);
     [NSColor.separatorColor setStroke];
-    [NSBezierPath strokeLineFromPoint:NSMakePoint(NSMinX(plot), NSMinY(plot))
-                            toPoint:NSMakePoint(NSMaxX(plot), NSMinY(plot))];
-    if (self.values.count == 0) return;
-    double minimum = self.values[0].doubleValue;
-    double maximum = minimum;
-    for (NSNumber *value in self.values) {
-        minimum = MIN(minimum, value.doubleValue);
-        maximum = MAX(maximum, value.doubleValue);
+    for (NSUInteger i = 0; i <= 4; i++) {
+        CGFloat y = NSMinY(plot) + NSHeight(plot) * i / 4;
+        [NSBezierPath strokeLineFromPoint:NSMakePoint(NSMinX(plot), y) toPoint:NSMakePoint(NSMaxX(plot), y)];
     }
-    NSBezierPath *line = [NSBezierPath bezierPath];
-    line.lineWidth = 2;
-    line.lineJoinStyle = NSLineJoinStyleRound;
-    CGFloat dx = plot.size.width / 59.0;
-    for (NSUInteger i = 0; i < self.values.count; i++) {
-        double ratio = maximum == minimum ? 0.5 : (self.values[i].doubleValue - minimum) / (maximum - minimum);
-        NSPoint point = NSMakePoint(NSMaxX(plot) - dx * (self.values.count - i - 1), NSMinY(plot) + ratio * plot.size.height);
-        if (i == 0) [line moveToPoint:point];
-        else [line lineToPoint:point];
-        if (self.values.count == 1) {
-            [NSColor.controlAccentColor setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(point.x - 2, point.y - 2, 4, 4)] fill];
+    NSDictionary *axis = @{NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:10 weight:NSFontWeightRegular],
+                           NSForegroundColorAttributeName: NSColor.secondaryLabelColor};
+    // A gridline every ten samples from the newest, labelled with the time actually recorded for that sample.
+    for (NSUInteger back = 0; back < capacity; back += 10) {
+        CGFloat x = NSMaxX(plot) - dx * back;
+        [NSBezierPath strokeLineFromPoint:NSMakePoint(x, NSMinY(plot)) toPoint:NSMakePoint(x, NSMaxY(plot))];
+        if (back >= self.ages.count) continue;
+        double age = self.ages[self.ages.count - 1 - back].doubleValue;
+        NSString *text = back == 0 ? @"now" : [NSString stringWithFormat:@"−%.0f s", age];
+        NSSize size = [text sizeWithAttributes:axis];
+        [text drawAtPoint:NSMakePoint(MAX(NSMinX(plot), x - size.width / (back == 0 ? 1 : 2)), 4) withAttributes:axis];
+    }
+    [self.series enumerateObjectsUsingBlock:^(NSArray<NSNumber *> *values, NSUInteger index, BOOL *stop) {
+        NSArray<NSNumber *> *stats = SeriesStats(values);
+        if (!stats) return;
+        double low = stats[0].doubleValue, high = stats[1].doubleValue;
+        NSColor *color = SeriesColors()[index % SeriesColors().count];
+        NSBezierPath *line = [NSBezierPath bezierPath];
+        line.lineWidth = 1.75;
+        line.lineJoinStyle = NSLineJoinStyleRound;
+        for (NSUInteger i = 0; i < values.count; i++) {
+            double ratio = high == low ? 0.5 : (values[i].doubleValue - low) / (high - low);
+            NSPoint point = NSMakePoint(NSMaxX(plot) - dx * (values.count - i - 1), NSMinY(plot) + ratio * NSHeight(plot));
+            if (i == 0) [line moveToPoint:point];
+            else [line lineToPoint:point];
         }
-    }
-    [NSColor.controlAccentColor setStroke];
-    [line stroke];
+        [color set];
+        if (values.count == 1) [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(NSMakeRect(line.currentPoint.x, line.currentPoint.y, 0, 0), -2.5, -2.5)] fill];
+        else [line stroke];
+    }];
 }
 @end
 
@@ -364,6 +394,17 @@ static NSScrollView *Scroller(void) {
 @property NSButton *scan;
 @property NSButton *live;
 @property NSTextField *liveHint;
+@property NSSegmentedControl *liveMode;
+@property NSPopUpButton *liveItems;
+@property NSArray<NSString *> *liveItemNames;
+@property NSButton *liveFreeze;
+@property NSButton *liveRecord;
+@property NSArray *frozenSignals; // the Signals snapshot shown while Freeze is on
+@property NSArray<NSDate *> *frozenTimes;
+@property NSMutableArray<NSDate *> *sampleTimes; // when each live sample arrived, newest last
+@property NSInteger lastSample;
+@property NSFileHandle *recordHandle;
+@property NSString *recordName;
 @property NSArray<NSView *> *tundraSections;
 @property NSTextField *tundraSession;
 @property NSSearchField *catalogSearch;
@@ -1182,9 +1223,25 @@ static Dashboard *dashboard;
     self.scan = [NSButton buttonWithTitle:@"Scan Modules" target:self action:@selector(scanModules:)];
     self.reportButton = [NSButton buttonWithTitle:@"Copy Report" target:self action:@selector(copyReport:)];
     self.live = [NSButton buttonWithTitle:@"Start Live Data" target:self action:@selector(toggleLive:)];
+    self.liveMode = [NSSegmentedControl segmentedControlWithLabels:@[@"Graph", @"Table"] trackingMode:NSSegmentSwitchTrackingSelectOne
+        target:self action:@selector(liveModeChanged:)];
+    self.liveMode.selectedSegment = [NSUserDefaults.standardUserDefaults integerForKey:@"LiveMode"];
+    self.liveItems = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    [self.liveItems addItemWithTitle:@"Items"];
+    self.liveItems.toolTip = @"Choose which readings to show. MacStream remembers the choice for this vehicle.";
+    self.liveItemNames = nil;
+    self.liveFreeze = [NSButton buttonWithTitle:@"Freeze" target:self action:@selector(toggleFreeze:)];
+    self.liveFreeze.toolTip = @"Keep the current window on screen while sampling continues.";
+    self.liveRecord = [NSButton buttonWithTitle:@"Record…" target:self action:@selector(toggleRecord:)];
+    self.liveRecord.toolTip = @"Write each sample to a timestamped CSV file.";
+    // Fixed widths so the toolbar doesn't shift when Freeze/Resume and Record/Stop Recording swap titles.
+    [self.liveFreeze.widthAnchor constraintEqualToConstant:80].active = YES;
+    [self.liveRecord.widthAnchor constraintEqualToConstant:124].active = YES;
+    [self.live.widthAnchor constraintEqualToConstant:130].active = YES;
     NSTextField *title = Label(codes ? @"Trouble Codes" : @"Live Data", 20, NSFontWeightSemibold, NSColor.labelColor);
     NSStackView *bar = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8,
-        codes ? @[title, Spacer(), self.reportButton, self.scan] : @[title, Spacer(), self.live]);
+        codes ? @[title, Spacer(), self.reportButton, self.scan]
+              : @[title, Spacer(), self.liveMode, self.liveItems, self.liveFreeze, self.liveRecord, self.live]);
     self.scroll = [NSScrollView new];
     self.scroll.hasVerticalScroller = YES;
     self.scroll.drawsBackground = NO;
@@ -1838,6 +1895,7 @@ static Dashboard *dashboard;
     else [self.busyIndicator stopAnimation:nil];
     self.demoButton.title = connected ? @"Disconnect" : @"Try Demo";
     self.demoButton.enabled = !busy;
+    [self noteLiveSample];
     [self updateOverview];
     if (tab == 4) return;
     if (tab != self.previousTab) {
@@ -1864,8 +1922,8 @@ static Dashboard *dashboard;
         [self updateTundraPage];
         return;
     }
-    if (!self.scroll.documentView || tab == 1) [self renderRows:tab == 1];
-    else [self updateSignals];
+    if (tab == 2) [self updateSignals];
+    if (!self.scroll.documentView || tab == 1 || !self.frozenSignals) [self renderRows:tab == 1];
 }
 
 - (void)renderRows:(BOOL)codes {
@@ -1912,25 +1970,215 @@ static Dashboard *dashboard;
     }
 }
 
+- (NSString *)liveItemsKey {
+    NSString *vin = String(self.state[@"VIN"]);
+    return [@"LiveHiddenItems." stringByAppendingString:vin.length ? vin : @"Unknown vehicle"];
+}
+
+// Readings the user turned off in Items. Stored as hidden names so readings a new ECU advertises start out shown.
+- (NSArray<NSString *> *)hiddenLiveItems {
+    return [NSUserDefaults.standardUserDefaults stringArrayForKey:[self liveItemsKey]] ?: @[];
+}
+
+- (void)toggleLiveItem:(NSMenuItem *)item {
+    NSMutableArray *hidden = [[self hiddenLiveItems] mutableCopy];
+    if ([hidden containsObject:item.title]) [hidden removeObject:item.title];
+    else [hidden addObject:item.title];
+    [NSUserDefaults.standardUserDefaults setObject:hidden forKey:[self liveItemsKey]];
+    [self renderRows:NO];
+}
+
+- (void)liveModeChanged:(id)sender {
+    [NSUserDefaults.standardUserDefaults setInteger:self.liveMode.selectedSegment forKey:@"LiveMode"];
+    [self renderRows:NO];
+}
+
+- (void)toggleFreeze:(id)sender {
+    BOOL freeze = !self.frozenSignals;
+    self.frozenSignals = freeze ? Items(self.state[@"Signals"]) : nil;
+    self.frozenTimes = freeze ? [self.sampleTimes copy] : nil;
+    [self render];
+}
+
+// Called on every state update, on any page, so timing and recording keep up while Live Data is out of view.
+- (void)noteLiveSample {
+    NSInteger samples = [self.state[@"Samples"] integerValue];
+    if (samples == self.lastSample) return;
+    if (!self.sampleTimes) self.sampleTimes = [NSMutableArray new];
+    BOOL restarted = samples < self.lastSample;
+    self.lastSample = samples;
+    if (restarted) {
+        // A new session restarts the count with a different set of readings.
+        [self.sampleTimes removeAllObjects];
+        self.frozenSignals = nil;
+        self.frozenTimes = nil;
+        [self stopRecording];
+    }
+    if (!samples) return;
+    [self.sampleTimes addObject:NSDate.date];
+    if (self.sampleTimes.count > 60) [self.sampleTimes removeObjectAtIndex:0];
+    if (!self.recordHandle) return;
+    NSMutableArray *fields = [NSMutableArray arrayWithObject:[self recordTime:self.sampleTimes.lastObject]];
+    for (NSDictionary *signal in Items(self.state[@"Signals"]))
+        [fields addObject:Items(signal[@"History"]).count ? String(signal[@"Reading"]) : @""];
+    [self writeRecordLine:fields];
+}
+
+- (NSString *)recordTime:(NSDate *)date {
+    NSISO8601DateFormatter *format = [NSISO8601DateFormatter new];
+    format.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    format.timeZone = NSTimeZone.localTimeZone;
+    return [format stringFromDate:date];
+}
+
+- (void)writeRecordLine:(NSArray<NSString *> *)fields {
+    NSMutableArray *quoted = [NSMutableArray new];
+    for (NSString *field in fields)
+        [quoted addObject:[field rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@",\"\n"]].location == NSNotFound
+            ? field : [NSString stringWithFormat:@"\"%@\"", [field stringByReplacingOccurrencesOfString:@"\"" withString:@"\"\""]]];
+    NSData *line = [[[quoted componentsJoinedByString:@","] stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding];
+    NSError *error = nil;
+    if ([self.recordHandle writeData:line error:&error]) return;
+    [self stopRecording];
+    [[NSAlert alertWithError:error] beginSheetModalForWindow:self.window completionHandler:nil];
+}
+
+- (void)stopRecording {
+    if (!self.recordHandle) return;
+    [self.recordHandle closeAndReturnError:NULL];
+    self.recordHandle = nil;
+    self.recordName = nil;
+}
+
+- (void)toggleRecord:(id)sender {
+    if (self.recordHandle) {
+        [self stopRecording];
+        [self render];
+        return;
+    }
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.canCreateDirectories = YES;
+    panel.prompt = @"Record Here";
+    panel.message = @"Choose a folder for the Live Data CSV file.";
+    NSString *folder = [settings stringForKey:@"LiveRecordFolder"];
+    if (folder) panel.directoryURL = [NSURL fileURLWithPath:folder];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSModalResponseOK) return;
+        [settings setObject:panel.URL.path forKey:@"LiveRecordFolder"];
+        NSDateFormatter *stamp = [NSDateFormatter new];
+        stamp.dateFormat = @"yyyy-MM-dd HH.mm.ss";
+        NSString *vin = String(self.state[@"VIN"]);
+        NSString *name = [NSString stringWithFormat:@"MacStream Live Data %@ %@.csv", vin.length ? vin : @"vehicle", [stamp stringFromDate:NSDate.date]];
+        NSURL *url = [panel.URL URLByAppendingPathComponent:name];
+        NSError *error = nil;
+        // Never overwrite: a name collision means the same second, so the user can simply try again.
+        if (![NSData.data writeToURL:url options:NSDataWritingWithoutOverwriting error:&error] ||
+            !(self.recordHandle = [NSFileHandle fileHandleForWritingToURL:url error:&error])) {
+            [[NSAlert alertWithError:error] beginSheetModalForWindow:self.window completionHandler:nil];
+            return;
+        }
+        self.recordName = name;
+        NSMutableArray *header = [NSMutableArray arrayWithObject:@"Time"];
+        for (NSDictionary *signal in Items(self.state[@"Signals"]))
+            [header addObject:[NSString stringWithFormat:@"%@ (%@)", signal[@"Name"], signal[@"Unit"]]];
+        [self writeRecordLine:header];
+        [self render];
+    }];
+}
+
+static NSString *Reading(double value) { return [NSString stringWithFormat:@"%.1f", value]; }
+
+static NSView *ValueCell(NSString *text, CGFloat width, BOOL header) {
+    NSTextField *label = header ? Label(text, 11, NSFontWeightSemibold, NSColor.secondaryLabelColor) : Label(text, 13, NSFontWeightRegular, NSColor.labelColor);
+    if (!header) label.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightRegular];
+    label.alignment = NSTextAlignmentRight;
+    NSView *cell = [NSView new];
+    [cell.widthAnchor constraintEqualToConstant:width].active = YES;
+    Fill(cell, label, 0, 0);
+    return cell;
+}
+
 - (void)insertSignals {
-    NSArray *signals = Items(self.state[@"Signals"]);
+    NSArray *signals = self.frozenSignals ?: Items(self.state[@"Signals"]);
+    NSArray *names = [signals valueForKey:@"Name"];
+    NSArray *hidden = [self hiddenLiveItems];
+    if (![names isEqualToArray:self.liveItemNames]) {
+        self.liveItemNames = names;
+        while (self.liveItems.numberOfItems > 1) [self.liveItems removeItemAtIndex:1];
+        for (NSString *name in names) [self.liveItems.menu addItemWithTitle:name action:@selector(toggleLiveItem:) keyEquivalent:@""].target = self;
+    }
+    for (NSMenuItem *item in self.liveItems.itemArray)
+        if (item.action) item.state = [hidden containsObject:item.title] ? NSControlStateValueOff : NSControlStateValueOn;
     if (signals.count == 0) {
         FullWidth(self.rows, Card(Note(@"Waiting for an ECU that advertises supported live data.")));
+        return;
     }
-    for (NSDictionary *signal in signals) {
-        NSTextField *value = Label(@"—", 20, NSFontWeightMedium, NSColor.labelColor);
-        value.font = [NSFont monospacedDigitSystemFontOfSize:20 weight:NSFontWeightMedium];
+    NSMutableArray *shown = [NSMutableArray new];
+    for (NSDictionary *signal in signals) if (![hidden containsObject:signal[@"Name"]]) [shown addObject:signal];
+    if (!shown.count) {
+        FullWidth(self.rows, Card(Note(@"Every reading is turned off. Choose readings from Items.")));
+        return;
+    }
+    NSString *(^value)(NSDictionary *) = ^NSString *(NSDictionary *signal) {
+        return Items(signal[@"History"]).count ? [NSString stringWithFormat:@"%@ %@", signal[@"Reading"], signal[@"Unit"]] : String(signal[@"Reading"]);
+    };
+    NSStackView *content = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    if (self.liveMode.selectedSegment == 0) {
+        NSArray *plotted = [shown subarrayWithRange:NSMakeRange(0, MIN(shown.count, SeriesColors().count))];
+        NSArray<NSDate *> *times = self.frozenTimes ?: self.sampleTimes;
+        NSMutableArray *ages = [NSMutableArray new];
+        for (NSDate *time in times) [ages addObject:@([times.lastObject timeIntervalSinceDate:time])];
         Plot *plot = [Plot new];
-        [plot.heightAnchor constraintEqualToConstant:30].active = YES;
-        NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
-            Label(String(signal[@"Name"]), 14, NSFontWeightSemibold, NSColor.labelColor), Spacer(), value,
-        ]);
-        NSStackView *content = Stack(NSUserInterfaceLayoutOrientationVertical, 3, @[]);
-        FullWidth(content, line);
+        NSMutableArray *series = [NSMutableArray new];
+        for (NSDictionary *signal in plotted) [series addObject:Items(signal[@"History"])];
+        plot.series = series;
+        plot.ages = ages;
+        [plot.heightAnchor constraintEqualToConstant:230].active = YES;
         FullWidth(content, plot);
-        FullWidth(self.rows, Card(content));
+        [plotted enumerateObjectsUsingBlock:^(NSDictionary *signal, NSUInteger index, BOOL *stop) {
+            NSBox *swatch = [NSBox new];
+            swatch.boxType = NSBoxCustom;
+            swatch.borderWidth = 0;
+            swatch.cornerRadius = 2;
+            swatch.fillColor = SeriesColors()[index];
+            [swatch.widthAnchor constraintEqualToConstant:12].active = YES;
+            [swatch.heightAnchor constraintEqualToConstant:4].active = YES;
+            NSArray<NSNumber *> *stats = SeriesStats(Items(signal[@"History"]));
+            NSString *range = stats ? [NSString stringWithFormat:@"min %@ · max %@ · avg %@",
+                Reading(stats[0].doubleValue), Reading(stats[1].doubleValue), Reading(stats[2].doubleValue)] : @"";
+            NSTextField *current = Label(value(signal), 13, NSFontWeightMedium, NSColor.labelColor);
+            current.font = [NSFont monospacedDigitSystemFontOfSize:13 weight:NSFontWeightMedium];
+            NSTextField *summary = Label(range, 12, NSFontWeightRegular, NSColor.secondaryLabelColor);
+            summary.font = [NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
+            FullWidth(content, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
+                swatch, Label(String(signal[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor), Spacer(), summary, current
+            ]));
+        }];
+        NSString *note = @"Each line is scaled to its own range. Min, max and average cover the window shown.";
+        if (shown.count > plotted.count) note = [NSString stringWithFormat:@"The graph shows the first %lu items. Table lists all %lu. %@",
+            (unsigned long)plotted.count, (unsigned long)shown.count, note];
+        FullWidth(content, Note(note));
+    } else {
+        FullWidth(content, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
+            Label(@"Item", 11, NSFontWeightSemibold, NSColor.secondaryLabelColor), Spacer(),
+            ValueCell(@"Value", 120, YES), ValueCell(@"Min", 80, YES), ValueCell(@"Max", 80, YES), ValueCell(@"Average", 80, YES)
+        ]));
+        for (NSDictionary *signal in shown) {
+            NSArray<NSNumber *> *stats = SeriesStats(Items(signal[@"History"]));
+            NSString *(^stat)(NSUInteger) = ^NSString *(NSUInteger i) { return stats ? Reading(stats[i].doubleValue) : @"—"; };
+            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
+                Label(String(signal[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor), Spacer(),
+                ValueCell(value(signal), 120, NO), ValueCell(stat(0), 80, NO), ValueCell(stat(1), 80, NO), ValueCell(stat(2), 80, NO)
+            ]);
+            [line.heightAnchor constraintEqualToConstant:24].active = YES;
+            FullWidth(content, line);
+        }
+        FullWidth(content, Note(@"Min, max and average cover the last 60 samples, or the frozen window."));
     }
-    [self updateSignals];
+    FullWidth(self.rows, Card(content));
 }
 
 - (void)updateSignals {
@@ -1938,28 +2186,18 @@ static Dashboard *dashboard;
     self.live.title = [self.state[@"Live"] boolValue] ? @"Pause Live Data" : @"Start Live Data";
     self.live.enabled = [self.state[@"Connected"] boolValue] && ![self.state[@"Busy"] boolValue] &&
         (signals.count > 0 || [self.state[@"WiCAN"] boolValue]);
+    self.liveFreeze.title = self.frozenSignals ? @"Resume" : @"Freeze";
+    self.liveFreeze.enabled = self.frozenSignals || self.sampleTimes.count;
+    self.liveRecord.title = self.recordHandle ? @"Stop Recording" : @"Record…";
+    self.liveRecord.enabled = self.recordHandle || signals.count;
     NSString *error = String(self.state[@"LiveError"]);
-    self.liveHint.stringValue = error.length ? error : @"Live readings use the PIDs advertised by the connected powertrain ECU.";
-    // An empty or newly connected session replaces the previous set of charts.
-    NSUInteger expected = MAX(signals.count, 1);
-    if (self.scroll.documentView && self.rows.arrangedSubviews.count != expected) {
-        self.scroll.documentView = nil;
-        [self renderRows:NO];
-        return;
-    }
-    for (NSUInteger i = 0; i < signals.count; i++) {
-        NSDictionary *signal = signals[i];
-        NSBox *card = (NSBox *)self.rows.arrangedSubviews[i];
-        NSStackView *content = (NSStackView *)[card.contentView subviews].firstObject;
-        NSStackView *line = (NSStackView *)content.arrangedSubviews[0];
-        NSTextField *value = (NSTextField *)line.arrangedSubviews[2];
-        Plot *plot = (Plot *)content.arrangedSubviews[1];
-        NSString *reading = String(signal[@"Reading"]);
-        NSArray *history = Items(signal[@"History"]);
-        value.stringValue = history.count ? [NSString stringWithFormat:@"%@ %@", reading, signal[@"Unit"]] : reading;
-        plot.values = history;
-        plot.needsDisplay = YES;
-    }
+    NSDateFormatter *clock = [NSDateFormatter new];
+    clock.dateFormat = @"HH:mm:ss";
+    NSString *hint = error.length ? error : @"Live readings use the PIDs advertised by the connected powertrain ECU.";
+    if (self.frozenSignals) hint = [NSString stringWithFormat:@"Frozen at %@. Sampling continues; Resume shows the latest readings.",
+        self.frozenTimes.count ? [clock stringFromDate:self.frozenTimes.lastObject] : @"the last sample"];
+    if (self.recordName) hint = [hint stringByAppendingFormat:@" Recording to %@.", self.recordName];
+    self.liveHint.stringValue = hint;
 }
 @end
 

@@ -53,6 +53,7 @@ type viewState struct {
 	Connected, Demo, Busy, Live, WiCAN      bool
 	DemoLampRunning                         bool
 	DemoBlowerLevel                         int
+	Samples                                 int // counts live samples so the UI can timestamp and record each one
 	Modules                                 []diag.Module
 	Signals                                 []liveSignal
 	Body, Openings                          []bodyReading
@@ -352,6 +353,7 @@ func runDiagnostics() {
 				state.Live = state.Connected && len(signals) > 0 && !state.Live
 				if state.Live {
 					sample(session, signals, state.Signals)
+					state.Samples++
 				}
 			case "read-body":
 				bus, ok := session.Bus.(*wican.Client)
@@ -505,6 +507,7 @@ func runDiagnostics() {
 		case <-ticker.C:
 			if state.Live {
 				sample(session, signals, state.Signals)
+				state.Samples++
 				publish(state)
 			}
 		}
