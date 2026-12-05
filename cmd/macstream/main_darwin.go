@@ -25,6 +25,7 @@ import (
 	"macstream/internal/diag"
 	"macstream/internal/elm327"
 	"macstream/internal/passthru"
+	"macstream/internal/vin"
 	"macstream/internal/wican"
 )
 
@@ -67,6 +68,8 @@ type viewState struct {
 	MechanicalWindowClose                   *bool
 	DemoSettings                            map[string]int
 	DemoAppliedSetting                      string
+	Saved                                   map[string]string // kind → file of the latest saved session
+	SaveError                               string
 }
 
 var actions = make(chan action, 8)
@@ -123,6 +126,48 @@ func macstream_catalog() *C.char {
 //export macstream_signals
 func macstream_signals() *C.char {
 	return C.CString(tundraSignals)
+}
+
+//export macstream_sessions
+func macstream_sessions() *C.char {
+	data, _ := json.Marshal(listSessions())
+	return C.CString(string(data))
+}
+
+// macstream_session returns one saved session as rows, or the newer of two compared with the older, as JSON.
+//
+//export macstream_session
+func macstream_session(first, second *C.char) *C.char {
+	s, err := viewSession(C.GoString(first), C.GoString(second))
+	result := struct {
+		Session savedSession
+		Error   string
+	}{Session: s}
+	if err != nil {
+		result.Error = err.Error()
+	}
+	data, _ := json.Marshal(result)
+	return C.CString(string(data))
+}
+
+// macstream_session_export returns a saved session as "report" text or "csv", or an empty string if it can't be read.
+//
+//export macstream_session_export
+func macstream_session_export(name, format *C.char) *C.char {
+	text, _ := exportSession(C.GoString(name), C.GoString(format))
+	return C.CString(text)
+}
+
+//export macstream_decode_vin
+func macstream_decode_vin(text *C.char) *C.char {
+	data, _ := json.Marshal(vin.Decode(C.GoString(text)))
+	return C.CString(string(data))
+}
+
+//export macstream_log_path
+func macstream_log_path() *C.char {
+	path, _ := logPath()
+	return C.CString(path)
 }
 
 //export macstream_action
@@ -318,6 +363,7 @@ func runDiagnostics() {
 					state.Status, state.Details = "Connection failed", err.Error()
 					break
 				}
+				session.Bus = loggedBus{session.Bus}
 				state.Status, state.Connected = "Connected", true
 				state.WiCAN = a.name == "connect" && a.driver == "wican"
 				if !state.WiCAN {
@@ -343,6 +389,7 @@ func runDiagnostics() {
 					publish(state)
 				})
 				state.Busy, state.ScanTime = false, time.Now().Format(time.RFC3339)
+				record(&state, savedSession{Kind: "scan", Time: state.ScanTime, Modules: state.Modules})
 			case "live":
 				if state.Connected && state.WiCAN && len(signals) == 0 {
 					state.Busy = true
@@ -356,7 +403,7 @@ func runDiagnostics() {
 					state.Samples++
 				}
 			case "read-body":
-				bus, ok := session.Bus.(*wican.Client)
+				bus, ok := unwrap(session.Bus).(*wican.Client)
 				if !ok {
 					continue
 				}
@@ -365,7 +412,7 @@ func runDiagnostics() {
 				state.Body = readMainBody(bus)
 				state.Busy = false
 			case "read-openings":
-				bus, ok := session.Bus.(*wican.Client)
+				bus, ok := unwrap(session.Bus).(*wican.Client)
 				if !ok {
 					continue
 				}
@@ -374,7 +421,7 @@ func runDiagnostics() {
 				state.Openings = probeOpenings(bus)
 				state.Busy = false
 			case "read-evidence":
-				bus, ok := session.Bus.(*wican.Client)
+				bus, ok := unwrap(session.Bus).(*wican.Client)
 				if !ok {
 					continue
 				}
@@ -386,8 +433,10 @@ func runDiagnostics() {
 				state.EvidenceChanges = compareEvidence(previous, state.Evidence)
 				state.EvidenceTime = time.Now().Format(time.RFC3339)
 				state.Busy = false
+				record(&state, savedSession{Kind: "evidence", Time: state.EvidenceTime, Previous: state.EvidencePreviousTime,
+					Changes: state.EvidenceChanges, Rows: state.Evidence})
 			case "read-signals":
-				bus, _ := session.Bus.(*wican.Client)
+				bus, _ := unwrap(session.Bus).(*wican.Client)
 				if !state.Connected || (bus == nil && !state.Demo) {
 					continue
 				}
@@ -399,6 +448,8 @@ func runDiagnostics() {
 				state.SignalMapChanges = compareEvidence(previous, state.SignalMap)
 				state.SignalMapTime = time.Now().Format(time.RFC3339)
 				state.Busy = false
+				record(&state, savedSession{Kind: "signal-map", Time: state.SignalMapTime, Previous: state.SignalMapPreviousTime,
+					Changes: state.SignalMapChanges, Rows: state.SignalMap})
 			case "demo-lamp-start", "demo-lamp-stop":
 				if !state.Connected || !state.Demo {
 					continue
@@ -430,7 +481,7 @@ func runDiagnostics() {
 					state.DemoAppliedSetting = key
 				}
 			case "apply-mechanical-window-close":
-				bus, ok := session.Bus.(*wican.Client)
+				bus, ok := unwrap(session.Bus).(*wican.Client)
 				if !ok || state.MechanicalWindowClose == nil || (a.address != "0" && a.address != "1") {
 					continue
 				}
@@ -447,7 +498,7 @@ func runDiagnostics() {
 				}
 				state.Busy = false
 			case "read-setting":
-				bus, ok := session.Bus.(*wican.Client)
+				bus, ok := unwrap(session.Bus).(*wican.Client)
 				option := settings[a.address]
 				if !ok || option.DID == 0 {
 					continue
@@ -477,6 +528,26 @@ func runDiagnostics() {
 					state.CustomizeReads[option.Key] = fmt.Sprintf("Raw record: % X", data)
 				}
 				state.Busy = false
+			case "read-vin":
+				if !state.Connected || session.KLine {
+					continue
+				}
+				state.Busy = true
+				publish(state)
+				if vin, err := session.VIN(); err != nil {
+					state.Details = "Couldn't read the VIN: " + err.Error()
+				} else {
+					state.VIN = vin
+				}
+				state.Busy = false
+			case "logging":
+				logging.Store(a.address == "on")
+				continue
+			case "live-interval":
+				if ms, err := strconv.Atoi(a.address); err == nil && ms >= 250 && ms <= 10000 {
+					ticker.Reset(time.Duration(ms) * time.Millisecond)
+				}
+				continue
 			case "disconnect":
 				if session.Bus != nil {
 					session.Bus.Close()

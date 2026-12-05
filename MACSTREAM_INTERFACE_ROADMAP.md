@@ -17,6 +17,10 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 - **Signal Map** has a record inspector. The info button or a click on a row opens it, and it shows the current and captured values, decoded states, the WiCAN parameter that publishes the record to Home Assistant, the values from each read in this session and a link to the Catalog entry.
 - **Customize** lists vehicle options in a source list that matches the sidebar.
 - **Live Data** overlays up to four readings on one graph. The time axis is labeled with the time each sample arrived, and a legend gives each reading's current value with units, plus its min, max and average for the visible window. **Table** lists every chosen reading with the same statistics. **Items** chooses the readings and remembers the choice per VIN. **Freeze** holds the window on screen while sampling continues. **Record…** writes every sample to a timestamped CSV file in a folder you choose.
+- Every health check, Signal Map read and ECU evidence run is saved to `~/Library/Application Support/MacStream/Sessions` with the VIN, adapter and time. **Saved Data** lists them newest first. Select one to see its rows, or ⌘-click a second session of the same kind to compare them: changed, new and gone rows are marked, and **Changes only** hides the rest. A **Share** menu (Copy Report, Export as PDF…, Export as CSV…) replaces the separate Copy buttons on Trouble Codes, Signal Map, ECU Evidence and Saved Data.
+- **File → Select Vehicle…** shows what the VIN itself encodes (model year, manufacturer for Toyota WMIs, country and region, check digit) and asks whether this is the 2023 Tundra or another vehicle. The choice is kept per VIN. The **2023 Tundra** pages, their Quick Access buttons, Go menu items, search results and actions appear only for the Tundra. The demo is always the Tundra. A VIN that hasn't been chosen for asks once per run.
+- **MacStream → Settings…** (⌘,) sets the default adapter, speed in km/h or mph, temperature in °C or °F, the Live Data refresh interval (0.5 to 5 s) and diagnostic logging. Units apply to the graph, table and recordings. Changing units ends a recording, so one file never mixes units. Logging writes each diagnostic request and reply to `~/Library/Logs/MacStream/Diagnostics.log`.
+- A **Getting started** card on **Home** walks through choosing the adapter, checking it answers and reading the VIN, with each step marked from the live session. **Done** hides it, and **File → Connection Assistant** brings it back.
 
 ## Rules for new screens
 
@@ -39,15 +43,15 @@ Done. See **Live Data** under In place.
 
 ## Phase 3: sessions and history
 
-- Save scans, Signal Map reads and evidence runs to `~/Library/Application Support/MacStream` with the VIN and time.
-- A **Saved Data** page lists past sessions. Pick any two to compare with the existing **Changes only** diff.
-- Export a session as PDF (report layout) or CSV (raw rows). A **Share** menu replaces the separate Copy buttons.
+Done. See **Saved Data** under In place. Not built yet: deleting or renaming a saved session in the app. Remove files from the Sessions folder in Finder for now.
 
 ## Phase 4: vehicle and app settings
 
-- **Select Vehicle** sheet with VIN decode (model year, model, engine) and per-vehicle module address profiles. The Tundra pages appear only for a matching VIN.
-- A **Settings** window (⌘,) for the default adapter, units (mi / km, °F / °C), Live Data refresh rate and diagnostic logging.
-- A first-run connection assistant: pick an adapter, check reachability, then read the VIN.
+Done. See **Select Vehicle**, **Settings** and **Getting started** under In place. Not built yet:
+
+- Model and engine decode. They come from Toyota's VIN tables (positions 4–8), which we don't have a source for.
+- Per-vehicle module address profiles. **Another vehicle** uses the existing generic OBD-II and UDS module list.
+- Logging of the WiCAN-only reads (Main Body, Signal Map, Customize), which call the adapter directly.
 
 ## Phase 5: utilities (write paths, gated)
 

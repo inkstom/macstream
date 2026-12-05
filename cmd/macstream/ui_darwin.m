@@ -198,6 +198,12 @@ static NSString *Trimmed(NSString *text) {
     return [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
+// "Dec 5, 2026 at 2:00:10 PM" for an RFC 3339 time from Go, or the text unchanged if it doesn't parse.
+static NSString *DisplayTime(NSString *text) {
+    NSDate *date = [[NSISO8601DateFormatter new] dateFromString:text];
+    return date ? [NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterMediumStyle] : text;
+}
+
 static NSTextField *CardTitle(NSString *text) {
     return Label(text, 13, NSFontWeightSemibold, NSColor.labelColor);
 }
@@ -207,7 +213,7 @@ static NSStackView *Stat(NSTextField *value, NSString *caption) {
     return Stack(NSUserInterfaceLayoutOrientationVertical, 1, @[value, Label(caption, 10, NSFontWeightSemibold, NSColor.secondaryLabelColor)]);
 }
 
-// Sidebar, Go menu, Quick Access and search all navigate by row in this list. tab: 0 Home, 1 Codes, 2 Live, 3 Tundra.
+// Sidebar, Go menu, Quick Access and search all navigate by row in this list. tab: 0 Home, 1 Codes, 2 Live, 3 Tundra, 5 Saved Data (4 is the search page).
 static NSArray<NSDictionary *> *Pages(void) {
     return @[
         @{@"title": @"Home", @"symbol": @"house", @"tab": @0,
@@ -217,6 +223,8 @@ static NSArray<NSDictionary *> *Pages(void) {
           @"summary": @"Scan modules for stored, pending and permanent trouble codes.", @"keywords": @"DTC health check scan modules report"},
         @{@"title": @"Live Data", @"symbol": @"waveform.path.ecg", @"tab": @2,
           @"summary": @"Graph live powertrain readings advertised by the ECU.", @"keywords": @"PID graph RPM speed coolant fuel voltage OBD"},
+        @{@"title": @"Saved Data", @"symbol": @"clock.arrow.circlepath", @"tab": @5,
+          @"summary": @"Past health checks, Signal Map reads and evidence runs. Compare two or export one.", @"keywords": @"history sessions saved compare export PDF CSV share report"},
         @{@"group": @"2023 Tundra"},
         @{@"title": @"Data List", @"symbol": @"list.bullet.rectangle", @"tab": @3, @"section": @0,
           @"summary": @"Main Body snapshot: door locks, rear glass and headlight switch.", @"keywords": @"door lock openings hood tailgate main body"},
@@ -287,6 +295,38 @@ static NSArray<NSNumber *> *SeriesStats(NSArray<NSNumber *> *values) {
         sum += value.doubleValue;
     }
     return @[@(low), @(high), @(sum / values.count)];
+}
+
+static NSString *Reading(double value) { return [NSString stringWithFormat:@"%.1f", value]; }
+
+// Readings arrive metric. Settings can show speed in mph and temperature in °F; the graph, table and recordings all use this.
+static NSDictionary *DisplaySignal(NSDictionary *signal) {
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSString *unit = String(signal[@"Unit"]);
+    double scale, offset = 0;
+    if ([unit isEqualToString:@"km/h"] && [[settings stringForKey:@"SpeedUnit"] isEqualToString:@"mph"]) {
+        unit = @"mph";
+        scale = 1 / 1.609344;
+    } else if ([unit isEqualToString:@"°C"] && [[settings stringForKey:@"TemperatureUnit"] isEqualToString:@"°F"]) {
+        unit = @"°F";
+        scale = 1.8;
+        offset = 32;
+    } else {
+        return signal;
+    }
+    NSMutableArray *history = [NSMutableArray new];
+    for (NSNumber *value in Items(signal[@"History"])) [history addObject:@(value.doubleValue * scale + offset)];
+    NSMutableDictionary *shown = [signal mutableCopy];
+    shown[@"Unit"] = unit;
+    shown[@"History"] = history;
+    if (history.count) shown[@"Reading"] = Reading([history.lastObject doubleValue]);
+    return shown;
+}
+
+static NSArray *DisplaySignals(NSArray *signals) {
+    NSMutableArray *shown = [NSMutableArray new];
+    for (id signal in signals) [shown addObject:DisplaySignal(Fields(signal))];
+    return shown;
 }
 
 // Overlay graph of up to four series on one time axis. Each series is scaled to its own range;
@@ -441,19 +481,46 @@ static NSArray<NSNumber *> *SeriesStats(NSArray<NSNumber *> *values) {
 @property NSTextField *blowerLevel;
 @property NSTextField *blowerHint;
 @property NSButton *evidenceRead;
-@property NSButton *evidenceCopy;
+@property NSPopUpButton *evidenceShare;
 @property NSTextField *evidenceSummary;
 @property NSStackView *evidenceRows;
 @property NSArray *renderedEvidence;
 @property NSString *evidenceHint;
 @property NSButton *signalMapRead;
-@property NSButton *signalMapCopy;
+@property NSPopUpButton *signalMapShare;
 @property NSButton *signalMapChangedOnly;
 @property NSTextField *signalMapSummary;
 @property NSScrollView *signalMapScroll;
 @property NSArray *renderedSignalMap;
 @property NSString *signalMapHint;
-@property NSButton *reportButton;
+@property NSPopUpButton *codesShare;
+@property NSTableView *sessionsTable;
+@property NSArray<NSDictionary *> *sessions;
+@property NSString *sessionsKey; // the Saved map the list was loaded for
+@property NSScrollView *savedDetail;
+@property NSTextField *savedHint;
+@property NSButton *savedChangesOnly;
+@property NSPopUpButton *savedShare;
+@property NSMenu *goMenu;
+@property BOOL tundraShown;
+@property NSArray<NSView *> *tundraShortcuts; // Quick Access rows for Tundra pages
+@property NSString *promptedVIN;              // asked once per run which vehicle a new VIN is
+@property NSString *decodedVIN;
+@property NSDictionary *decodedInfo;
+@property NSTextField *profileInfo;
+@property NSWindow *settingsWindow;
+@property NSPopUpButton *settingsAdapter;
+@property NSTextField *logNote;
+@property NSWindow *vehicleSheet;
+@property NSTextField *vehicleSheetInfo;
+@property NSButton *vehicleSheetRead;
+@property NSButton *vehicleSheetSave;
+@property NSButton *tundraChoice;
+@property NSButton *otherChoice;
+@property NSView *assistant;
+@property NSArray<NSImageView *> *assistantIcons;
+@property NSArray<NSTextField *> *assistantSteps;
+@property NSButton *assistantReadVIN;
 @property NSScrollView *scroll;
 @property NSStackView *rows;
 @property NSInteger previousTab;
@@ -467,11 +534,26 @@ static Dashboard *dashboard;
     self.previousTab = -1;
     self.pageRow = -1;
     self.pages = Pages();
+    self.tundraShown = YES;
     NSMenu *menuBar = [NSMenu new];
     NSMenuItem *appMenuItem = [NSMenuItem new];
     [menuBar addItem:appMenuItem];
     appMenuItem.submenu = [[NSMenu alloc] initWithTitle:@"MacStream"];
+    [appMenuItem.submenu addItemWithTitle:@"Settings…" action:@selector(showSettings:) keyEquivalent:@","].target = self;
+    [appMenuItem.submenu addItem:NSMenuItem.separatorItem];
     [appMenuItem.submenu addItemWithTitle:@"Quit MacStream" action:@selector(terminate:) keyEquivalent:@"q"];
+    // File's Share items act on the session the current page shows; validateMenuItem: enables them.
+    NSMenuItem *file = [NSMenuItem new];
+    [menuBar addItem:file];
+    file.submenu = [[NSMenu alloc] initWithTitle:@"File"];
+    for (NSArray *item in @[@[@"Copy Report", @"shareCopy:"], @[@"Export as PDF…", @"sharePDF:"], @[@"Export as CSV…", @"shareCSV:"]]) {
+        NSMenuItem *entry = [file.submenu addItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:@""];
+        entry.target = self;
+        entry.representedObject = @"page";
+    }
+    [file.submenu addItem:NSMenuItem.separatorItem];
+    [file.submenu addItemWithTitle:@"Select Vehicle…" action:@selector(selectVehicle:) keyEquivalent:@""].target = self;
+    [file.submenu addItemWithTitle:@"Connection Assistant" action:@selector(showAssistant:) keyEquivalent:@""].target = self;
     NSMenuItem *edit = [NSMenuItem new];
     [menuBar addItem:edit];
     edit.submenu = [[NSMenu alloc] initWithTitle:@"Edit"];
@@ -486,12 +568,8 @@ static Dashboard *dashboard;
     go.submenu = [[NSMenu alloc] initWithTitle:@"Go"];
     [go.submenu addItemWithTitle:@"Search and Actions…" action:@selector(focusSearch:) keyEquivalent:@"k"];
     [go.submenu addItem:NSMenuItem.separatorItem];
-    NSInteger shortcut = 1;
-    for (NSInteger row = 0; row < (NSInteger)self.pages.count; row++) {
-        if (!self.pages[row][@"title"]) continue;
-        NSString *key = shortcut <= 9 ? [NSString stringWithFormat:@"%ld", (long)shortcut++] : @"";
-        [go.submenu addItemWithTitle:self.pages[row][@"title"] action:@selector(goToPage:) keyEquivalent:key].tag = row;
-    }
+    self.goMenu = go.submenu;
+    [self rebuildGoMenu];
     NSApp.mainMenu = menuBar;
 
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 1100, 720)
@@ -567,6 +645,7 @@ static Dashboard *dashboard;
     self.window.contentMinSize = NSMakeSize(860, 600);
     [self.window center];
     [self buildOverview];
+    [self applyAppSettings];
     [self showPage:0];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
@@ -607,10 +686,25 @@ static Dashboard *dashboard;
 
 // Both the sidebar and the Customize option list use these; option rows are titles without icons.
 - (NSDictionary *)tableView:(NSTableView *)tableView item:(NSInteger)row {
+    if (tableView == self.sessionsTable) {
+        NSDictionary *session = self.sessions[row];
+        NSString *title = [session[@"Demo"] boolValue] ? [String(session[@"Title"]) stringByAppendingString:@" · Demo"] : String(session[@"Title"]);
+        return @{@"title": title, @"subtitle": [NSString stringWithFormat:@"%@ · %@", DisplayTime(String(session[@"Time"])), String(session[@"Summary"])]};
+    }
     return tableView == self.sidebar ? self.pages[row] : @{@"title": String(self.settingsEntries[row][@"title"])};
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
+    if (tableView == self.sessionsTable) return self.sessions.count;
     return tableView == self.sidebar ? self.pages.count : self.settingsEntries.count;
+}
+// Saved Data compares at most two sessions: a third pick replaces all but the most recent one.
+- (NSIndexSet *)tableView:(NSTableView *)tableView selectionIndexesForProposedSelection:(NSIndexSet *)proposed {
+    if (tableView != self.sessionsTable || proposed.count <= 2) return proposed;
+    NSMutableIndexSet *added = [proposed mutableCopy];
+    [added removeIndexes:tableView.selectedRowIndexes];
+    NSMutableIndexSet *kept = [NSMutableIndexSet indexSetWithIndex:added.count ? added.firstIndex : proposed.lastIndex];
+    if (tableView.selectedRow >= 0) [kept addIndex:tableView.selectedRow];
+    return kept;
 }
 - (BOOL)tableView:(NSTableView *)tableView isGroupRow:(NSInteger)row { return [self tableView:tableView item:row][@"group"] != nil; }
 - (BOOL)tableView:(NSTableView *)tableView shouldSelectRow:(NSInteger)row { return [self tableView:tableView item:row][@"group"] == nil; }
@@ -623,7 +717,14 @@ static Dashboard *dashboard;
     text.lineBreakMode = NSLineBreakByTruncatingTail;
     text.toolTip = text.stringValue;
     [text setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 7, @[text]);
+    NSView *labels = text;
+    if (page[@"subtitle"]) {
+        NSTextField *subtitle = Label(page[@"subtitle"], 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
+        subtitle.lineBreakMode = NSLineBreakByTruncatingTail;
+        [subtitle setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        labels = Stack(NSUserInterfaceLayoutOrientationVertical, 1, @[text, subtitle]);
+    }
+    NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 7, @[labels]);
     cell.textField = text;
     if (page[@"symbol"]) {
         NSImageView *icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:page[@"symbol"] accessibilityDescription:nil]];
@@ -642,6 +743,10 @@ static Dashboard *dashboard;
 }
 
 - (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    if (notification.object == self.sessionsTable) {
+        [self updateSavedDetail];
+        return;
+    }
     if (notification.object == self.settingsTable) {
         if (self.settingsTable.selectedRow < 0) return;
         self.selectedSettingRow = self.settingsTable.selectedRow;
@@ -658,7 +763,65 @@ static Dashboard *dashboard;
     }];
 }
 
+- (void)rebuildGoMenu {
+    while (self.goMenu.numberOfItems > 2) [self.goMenu removeItemAtIndex:2];
+    NSInteger shortcut = 1;
+    for (NSInteger row = 0; row < (NSInteger)self.pages.count; row++) {
+        if (!self.pages[row][@"title"]) continue;
+        NSString *key = shortcut <= 9 ? [NSString stringWithFormat:@"%ld", (long)shortcut++] : @"";
+        [self.goMenu addItemWithTitle:self.pages[row][@"title"] action:@selector(goToPage:) keyEquivalent:key].tag = row;
+    }
+}
+
+- (NSDictionary *)vinInfo {
+    NSString *vin = String(self.state[@"VIN"]);
+    if (![vin isEqualToString:self.decodedVIN]) {
+        self.decodedVIN = vin;
+        char *json = macstream_decode_vin((char *)vin.UTF8String);
+        NSData *data = [NSData dataWithBytes:json length:strlen(json)];
+        free(json);
+        self.decodedInfo = Fields([NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]);
+    }
+    return self.decodedInfo;
+}
+
+- (NSString *)storedProfile {
+    NSString *vin = String(self.state[@"VIN"]);
+    return vin.length ? [NSUserDefaults.standardUserDefaults stringForKey:[@"VehicleProfile." stringByAppendingString:vin]] : nil;
+}
+
+// "tundra" or "other". The demo is always the Tundra. Without a VIN the last choice stands, and before any choice
+// the Tundra pages stay, as they always have.
+- (NSString *)vehicleProfile {
+    if ([self.state[@"Demo"] boolValue]) return @"tundra";
+    return [self storedProfile] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"VehicleProfile"] ?: @"tundra";
+}
+
+// Shows the Tundra pages only for the Tundra profile. Returns YES when it had to show a page again.
+- (BOOL)applyVehicleProfile {
+    BOOL tundra = [[self vehicleProfile] isEqualToString:@"tundra"];
+    if (tundra == self.tundraShown) return NO;
+    self.tundraShown = tundra;
+    NSString *current = self.pageRow >= 0 && self.tab != 4 ? self.pages[self.pageRow][@"title"] : nil;
+    NSMutableArray *pages = [NSMutableArray new];
+    BOOL tundraGroup = NO;
+    for (NSDictionary *page in Pages()) {
+        if (page[@"group"]) tundraGroup = [page[@"group"] isEqualToString:@"2023 Tundra"];
+        if (tundra || !tundraGroup) [pages addObject:page];
+    }
+    self.pages = pages;
+    for (NSView *row in self.tundraShortcuts) row.hidden = !tundra;
+    [self rebuildGoMenu];
+    [self.sidebar deselectAll:nil];
+    [self.sidebar reloadData];
+    self.pageRow = -1;
+    [self showPage:current ? [self rowForTitle:current] : 0];
+    return YES;
+}
+
 - (void)showPage:(NSInteger)row {
+    // A row from before the Tundra pages were hidden falls back to Home.
+    if (row < 0 || row >= (NSInteger)self.pages.count || !self.pages[row][@"title"]) row = 0;
     NSDictionary *page = self.pages[row];
     self.pageRow = row;
     self.tab = [page[@"tab"] integerValue];
@@ -791,10 +954,13 @@ static Dashboard *dashboard;
         @[@"Read All Signal Map Records", @"Read every Data List record with service 0x22.", @"readSignalMap:", @((wican || demo) && !busy), @"Signal Map"],
         @[[self.state[@"Live"] boolValue] ? @"Pause Live Data" : @"Start Live Data", @"Graph the readings the powertrain ECU advertises.", @"toggleLive:", @(connected && !busy), @"Live Data"],
         @[@"Read ECU Evidence", @"Run the read-only Main Body comparisons.", @"readControlEvidence:", @(wican && !busy), @"ECU Evidence"],
-        @[@"Copy Diagnostic Report", @"Copy the last module scan as text.", @"copyReport:", @(Items(self.state[@"Modules"]).count > 0), @""],
+        @[@"Copy Diagnostic Report", @"Copy the last module scan as text.", @"copyReport:", @([self savedFile:@"scan"] != nil), @""],
+        @[@"Select Vehicle…", @"Choose the vehicle profile and see what the VIN says.", @"selectVehicle:", @YES, @""],
+        @[@"Settings…", @"Default adapter, units, Live Data refresh and logging.", @"showSettings:", @YES, @""],
         @[connected ? @"Disconnect" : @"Try Demo", connected ? @"End the vehicle session." : @"Start a simulated Toyota session.", @"demoOrDisconnect:", @(!busy), @""],
     ];
     for (NSArray *action in actions) {
+        if ([action[4] length] && [self rowForTitle:action[4]] == NSNotFound) continue; // a hidden Tundra page
         if ([action[3] boolValue] && hit(pick([NSString stringWithFormat:@"%@ %@ action", action[0], action[1]], nil, nil, nil))) {
             NSMutableDictionary *result = [@{@"title": action[0], @"detail": action[1], @"action": action[2]} mutableCopy];
             if ([action[4] length]) result[@"row"] = @([self rowForTitle:action[4]]);
@@ -812,35 +978,37 @@ static Dashboard *dashboard;
         }
     }
     section(@"Trouble codes from the last scan");
-    NSInteger customize = [self rowForTitle:@"Customize"];
-    [self.settingsEntries enumerateObjectsUsingBlock:^(NSDictionary *entry, NSUInteger index, BOOL *stop) {
-        NSString *title = String(entry[@"title"]), *group = String(entry[@"group"]);
-        NSUInteger did = [entry[@"did"] unsignedIntegerValue];
-        NSString *identifier = did ? [NSString stringWithFormat:@"0x%04lX", (unsigned long)did] : String(entry[@"reference"]);
-        if (hit(pick([NSString stringWithFormat:@"%@ %@ %@ %@", title, group, identifier, String(entry[@"description"])], nil, identifier, nil)))
-            [found addObject:@{@"title": title, @"detail": [NSString stringWithFormat:@"Customize  ·  %@  ·  %@", group, identifier],
-                               @"row": @(customize), @"select": @(index)}];
-    }];
-    section(@"Vehicle options");
-    NSInteger signals = [self rowForTitle:@"Signal Map"];
-    for (NSDictionary *entry in self.signalEntries) {
-        NSString *identifier = String(entry[@"id"]), *ecu = String(entry[@"ecu"]);
-        NSString *detail = [NSString stringWithFormat:@"%@  ·  %@", ecu, identifier];
-        if (hit(pick([NSString stringWithFormat:@"%@ %@ %@ %@", String(entry[@"name"]), detail, String(entry[@"status"]), String(entry[@"entity"])], nil, identifier, ecu)))
-            [found addObject:@{@"title": String(entry[@"name"]), @"detail": detail, @"row": @(signals),
-                               @"filter": [NSString stringWithFormat:@"%@ %@", ecu, identifier], @"record": RecordKey(ecu, identifier),
-                               @"chip": String(entry[@"status"])}];
+    if (self.tundraShown) {
+        NSInteger customize = [self rowForTitle:@"Customize"];
+        [self.settingsEntries enumerateObjectsUsingBlock:^(NSDictionary *entry, NSUInteger index, BOOL *stop) {
+            NSString *title = String(entry[@"title"]), *group = String(entry[@"group"]);
+            NSUInteger did = [entry[@"did"] unsignedIntegerValue];
+            NSString *identifier = did ? [NSString stringWithFormat:@"0x%04lX", (unsigned long)did] : String(entry[@"reference"]);
+            if (hit(pick([NSString stringWithFormat:@"%@ %@ %@ %@", title, group, identifier, String(entry[@"description"])], nil, identifier, nil)))
+                [found addObject:@{@"title": title, @"detail": [NSString stringWithFormat:@"Customize  ·  %@  ·  %@", group, identifier],
+                                   @"row": @(customize), @"select": @(index)}];
+        }];
+        section(@"Vehicle options");
+        NSInteger signals = [self rowForTitle:@"Signal Map"];
+        for (NSDictionary *entry in self.signalEntries) {
+            NSString *identifier = String(entry[@"id"]), *ecu = String(entry[@"ecu"]);
+            NSString *detail = [NSString stringWithFormat:@"%@  ·  %@", ecu, identifier];
+            if (hit(pick([NSString stringWithFormat:@"%@ %@ %@ %@", String(entry[@"name"]), detail, String(entry[@"status"]), String(entry[@"entity"])], nil, identifier, ecu)))
+                [found addObject:@{@"title": String(entry[@"name"]), @"detail": detail, @"row": @(signals),
+                                   @"filter": [NSString stringWithFormat:@"%@ %@", ecu, identifier], @"record": RecordKey(ecu, identifier),
+                                   @"chip": String(entry[@"status"])}];
+        }
+        section(@"Signal Map records");
+        NSInteger catalog = [self rowForTitle:@"Catalog"];
+        for (NSDictionary *entry in self.catalogEntries) {
+            NSString *identifier = String(entry[@"id"]), *system = String(entry[@"system"]);
+            NSString *detail = [NSString stringWithFormat:@"%@  ·  %@  ·  %@", system, String(entry[@"kind"]), identifier];
+            if (hit(pick([NSString stringWithFormat:@"%@ %@ %@", String(entry[@"title"]), detail, String(entry[@"status"])], nil, identifier, system)))
+                [found addObject:@{@"title": String(entry[@"title"]), @"detail": detail, @"row": @(catalog),
+                                   @"filter": String(entry[@"title"]), @"chip": String(entry[@"status"])}];
+        }
+        section(@"Catalog operations");
     }
-    section(@"Signal Map records");
-    NSInteger catalog = [self rowForTitle:@"Catalog"];
-    for (NSDictionary *entry in self.catalogEntries) {
-        NSString *identifier = String(entry[@"id"]), *system = String(entry[@"system"]);
-        NSString *detail = [NSString stringWithFormat:@"%@  ·  %@  ·  %@", system, String(entry[@"kind"]), identifier];
-        if (hit(pick([NSString stringWithFormat:@"%@ %@ %@", String(entry[@"title"]), detail, String(entry[@"status"])], nil, identifier, system)))
-            [found addObject:@{@"title": String(entry[@"title"]), @"detail": detail, @"row": @(catalog),
-                               @"filter": String(entry[@"title"]), @"chip": String(entry[@"status"])}];
-    }
-    section(@"Catalog operations");
 
     self.searchResults = [NSMutableArray new];
     self.searchRows = [NSMutableArray new];
@@ -997,6 +1165,13 @@ static Dashboard *dashboard;
     FullWidth(session, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Vehicle session"), Spacer(), self.connectionChip]));
     FullWidth(session, self.adapterInfo);
     [session addArrangedSubview:self.vehicleInfo];
+    self.profileInfo = Label(@"", 11, NSFontWeightRegular, NSColor.secondaryLabelColor);
+    self.profileInfo.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self.profileInfo setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+    NSButton *change = [NSButton buttonWithTitle:@"Select Vehicle…" target:self action:@selector(selectVehicle:)];
+    change.controlSize = NSControlSizeSmall;
+    change.font = [NSFont systemFontOfSize:11];
+    FullWidth(session, Stack(NSUserInterfaceLayoutOrientationHorizontal, 6, @[self.profileInfo, change, Spacer()]));
     [session addArrangedSubview:self.scanInfo];
 
     self.moduleCount = Label(@"—", 22, NSFontWeightSemibold, NSColor.labelColor);
@@ -1021,11 +1196,14 @@ static Dashboard *dashboard;
         [shortcuts addObject:button];
     }
     NSStackView *quick = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[CardTitle(@"Quick access")]);
+    NSMutableArray *tundraRows = [NSMutableArray new];
     for (NSUInteger i = 0; i < shortcuts.count; i += 2) {
         NSStackView *pair = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[shortcuts[i], shortcuts[i + 1]]);
         pair.distribution = NSStackViewDistributionFillEqually;
         FullWidth(quick, pair);
+        if ([self.pages[shortcuts[i].tag][@"tab"] isEqual:@3]) [tundraRows addObject:pair];
     }
+    self.tundraShortcuts = tundraRows;
 
     NSStackView *(^Row)(NSView *, NSView *) = ^NSStackView *(NSView *left, NSView *right) {
         NSStackView *row = Stack(NSUserInterfaceLayoutOrientationHorizontal, 14, @[left, right]);
@@ -1036,6 +1214,7 @@ static Dashboard *dashboard;
         return row;
     };
     self.overview = Stack(NSUserInterfaceLayoutOrientationVertical, 14, @[]);
+    FullWidth(self.overview, [self buildAssistant]);
     FullWidth(self.overview, Row(Card(session), Card(health)));
     FullWidth(self.overview, Row(Card(form), Card(quick)));
     self.ecuList = Stack(NSUserInterfaceLayoutOrientationVertical, 4, @[]);
@@ -1095,39 +1274,10 @@ static Dashboard *dashboard;
 - (void)readBody:(id)sender { [self send:@"read-body"]; }
 - (void)readOpenings:(id)sender { [self send:@"read-openings"]; }
 - (void)readControlEvidence:(id)sender { [self send:@"read-evidence"]; }
-- (void)copyControlEvidence:(id)sender {
-    NSMutableString *report = [NSMutableString stringWithFormat:@"MacStream · Main Body read evidence\n%@\n%@\n",
-        String(self.state[@"Adapter"]), String(self.state[@"EvidenceTime"])];
-    NSString *previous = String(self.state[@"EvidencePreviousTime"]);
-    if (previous.length) [report appendFormat:@"Compared with %@\n", previous];
-    for (NSDictionary *row in Items(self.state[@"Evidence"])) {
-        [report appendFormat:@"\n%@\t%@\t%@", String(row[@"Name"]), String(row[@"Status"]), String(row[@"Detail"])];
-        NSString *change = String(row[@"Change"]);
-        if (change.length) [report appendFormat:@"\t%@", change];
-    }
-    [NSPasteboard.generalPasteboard clearContents];
-    [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
-    self.evidenceCopy.title = @"Copied";
-}
 - (void)readSignalMap:(id)sender { [self send:@"read-signals"]; }
 - (void)signalMapFilterChanged:(id)sender {
     self.renderedSignalMap = nil;
     [self updateTundraPage];
-}
-- (void)copySignalMap:(id)sender {
-    NSMutableString *report = [NSMutableString stringWithFormat:@"MacStream · Tundra signal map\n%@\n%@\n",
-        String(self.state[@"Adapter"]), String(self.state[@"SignalMapTime"])];
-    NSString *previous = String(self.state[@"SignalMapPreviousTime"]);
-    if (previous.length) [report appendFormat:@"Compared with %@\n", previous];
-    for (NSDictionary *row in Items(self.state[@"SignalMap"])) {
-        [report appendFormat:@"\n%@\t%@\t%@\t%@\t%@", String(row[@"Module"]), String(row[@"Name"]), String(row[@"Evidence"]),
-            String(row[@"Status"]), String(row[@"Detail"])];
-        NSString *change = String(row[@"Change"]);
-        if (change.length) [report appendFormat:@"\t%@", change];
-    }
-    [NSPasteboard.generalPasteboard clearContents];
-    [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
-    self.signalMapCopy.title = @"Copied";
 }
 - (void)demoLampTest:(id)sender {
     [self send:[self.state[@"DemoLampRunning"] boolValue] ? @"demo-lamp-stop" : @"demo-lamp-start"];
@@ -1139,17 +1289,279 @@ static Dashboard *dashboard;
     macstream_action("demo-blower", "", "", "", (char *)value.UTF8String);
 }
 
-- (void)copyReport:(id)sender {
-    NSMutableString *report = [NSMutableString stringWithFormat:@"MacStream diagnostic report\n%@\n%@\nVIN: %@\nScanned: %@\n",
-        [self.state[@"Demo"] boolValue] ? @"Simulated data" : @"Vehicle data",
-        String(self.state[@"Adapter"]), String(self.state[@"VIN"]), String(self.state[@"ScanTime"])];
-    for (NSDictionary *module in Items(self.state[@"Modules"])) {
-        [report appendFormat:@"\n%@ (%@) — %@\n", module[@"Name"], module[@"Address"], module[@"Result"]];
-        for (NSDictionary *code in Items(module[@"Codes"])) [report appendFormat:@"  %@\t%@\t%@\n", code[@"Code"], code[@"Status"], String(code[@"Detail"])];
+
+// The file of the latest saved session of a kind ("scan", "signal-map" or "evidence") from this connection.
+- (NSString *)savedFile:(NSString *)kind {
+    NSString *file = String(Fields(self.state[@"Saved"])[kind]);
+    return file.length ? file : nil;
+}
+
+// A Share pull-down for the latest saved session of a kind, or for the selected session when kind is nil.
+- (NSPopUpButton *)shareMenu:(NSString *)kind {
+    NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
+    [menu addItemWithTitle:@"Share"];
+    for (NSArray *item in @[@[@"Copy Report", @"shareCopy:"], @[@"Export as PDF…", @"sharePDF:"], @[@"Export as CSV…", @"shareCSV:"]]) {
+        NSMenuItem *entry = [menu.menu addItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:@""];
+        entry.target = self;
+        entry.representedObject = kind;
     }
+    menu.enabled = NO;
+    return menu;
+}
+
+- (NSString *)shareFileFor:(NSMenuItem *)item {
+    NSString *kind = item.representedObject;
+    if ([kind isEqual:@"page"]) {
+        if (self.tab == 1) kind = @"scan";
+        else if (self.tab == 3 && self.tundraSection == 5) kind = @"signal-map";
+        else if (self.tab == 3 && self.tundraSection == 4) kind = @"evidence";
+        else if (self.tab == 5) kind = nil;
+        else return nil;
+    }
+    if (kind) return [self savedFile:kind];
+    NSIndexSet *rows = self.sessionsTable.selectedRowIndexes;
+    return rows.count == 1 ? String(self.sessions[rows.firstIndex][@"File"]) : nil;
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(shareCopy:) || item.action == @selector(sharePDF:) || item.action == @selector(shareCSV:))
+        return [self shareFileFor:item] != nil;
+    return YES;
+}
+
+- (NSString *)exportFile:(NSString *)file format:(NSString *)format {
+    char *text = macstream_session_export((char *)file.UTF8String, (char *)format.UTF8String);
+    NSString *result = [NSString stringWithUTF8String:text];
+    free(text);
+    return result;
+}
+
+- (void)shareFailed:(NSString *)file {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"MacStream couldn't read this saved session.";
+    alert.informativeText = file ?: @"No session is selected.";
+    [alert beginSheetModalForWindow:self.window completionHandler:nil];
+}
+
+- (void)shareCopy:(NSMenuItem *)item {
+    NSString *file = [self shareFileFor:item];
+    NSString *report = file ? [self exportFile:file format:@"report"] : @"";
+    if (!report.length) return [self shareFailed:file];
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
-    self.reportButton.title = @"Copied";
+    NSMenuItem *title = item.menu.itemArray.firstObject;
+    title.title = @"Copied";
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ title.title = @"Share"; });
+}
+
+// The command palette's Copy Diagnostic Report copies the latest saved health check.
+- (void)copyReport:(id)sender {
+    NSString *file = [self savedFile:@"scan"];
+    NSString *report = file ? [self exportFile:file format:@"report"] : @"";
+    if (!report.length) return [self shareFailed:file];
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
+}
+
+- (void)saveExport:(NSString *)file type:(UTType *)type write:(BOOL (^)(NSURL *url, NSError **error))write {
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.allowedContentTypes = @[type];
+    panel.nameFieldStringValue = [@"MacStream " stringByAppendingString:file.stringByDeletingPathExtension];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSModalResponseOK) return;
+        NSError *error = nil;
+        if (write(panel.URL, &error)) return;
+        if (error) [[NSAlert alertWithError:error] beginSheetModalForWindow:self.window completionHandler:nil];
+        else [self shareFailed:file];
+    }];
+}
+
+- (void)shareCSV:(NSMenuItem *)item {
+    NSString *file = [self shareFileFor:item];
+    NSString *csv = file ? [self exportFile:file format:@"csv"] : @"";
+    if (!csv.length) return [self shareFailed:file];
+    [self saveExport:file type:UTTypeCommaSeparatedText write:^BOOL(NSURL *url, NSError **error) {
+        return [csv writeToURL:url atomically:YES encoding:NSUTF8StringEncoding error:error];
+    }];
+}
+
+// Lays the text report out on letter pages with a bold title, through the print system's Save as PDF.
+- (void)sharePDF:(NSMenuItem *)item {
+    NSString *file = [self shareFileFor:item];
+    NSString *report = file ? [self exportFile:file format:@"report"] : @"";
+    if (!report.length) return [self shareFailed:file];
+    [self saveExport:file type:UTTypePDF write:^BOOL(NSURL *url, NSError **error) {
+        NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy];
+        info.jobDisposition = NSPrintSaveJob;
+        info.dictionary[NSPrintJobSavingURL] = url;
+        info.topMargin = info.bottomMargin = info.leftMargin = info.rightMargin = 48;
+        info.horizontalPagination = NSPrintingPaginationModeFit;
+        info.verticallyCentered = NO;
+        CGFloat width = info.paperSize.width - info.leftMargin - info.rightMargin;
+        NSTextView *page = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, width, 100)];
+        NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:report attributes:@{
+            NSFontAttributeName: [NSFont monospacedSystemFontOfSize:8.5 weight:NSFontWeightRegular], NSForegroundColorAttributeName: NSColor.blackColor}];
+        // Lines that wrap keep the six-space indent of a record's reading.
+        NSMutableParagraphStyle *wrap = [NSMutableParagraphStyle new];
+        wrap.headIndent = [@"      " sizeWithAttributes:@{NSFontAttributeName: [NSFont monospacedSystemFontOfSize:8.5 weight:NSFontWeightRegular]}].width;
+        [text addAttribute:NSParagraphStyleAttributeName value:wrap range:NSMakeRange(0, text.length)];
+        NSRange title = [report lineRangeForRange:NSMakeRange(0, 0)];
+        [text addAttribute:NSFontAttributeName value:[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold] range:title];
+        [page.textStorage setAttributedString:text];
+        [page.layoutManager ensureLayoutForTextContainer:page.textContainer];
+        [page setFrameSize:NSMakeSize(width, NSMaxY([page.layoutManager usedRectForTextContainer:page.textContainer]) + 8)];
+        NSPrintOperation *operation = [NSPrintOperation printOperationWithView:page printInfo:info];
+        operation.showsPrintPanel = NO;
+        operation.showsProgressPanel = NO;
+        return [operation runOperation];
+    }];
+}
+
+- (void)buildSavedPage {
+    self.sessionsTable = [NSTableView new];
+    self.sessionsTable.style = NSTableViewStyleSourceList;
+    self.sessionsTable.headerView = nil;
+    self.sessionsTable.allowsMultipleSelection = YES;
+    self.sessionsTable.backgroundColor = NSColor.clearColor;
+    self.sessionsTable.rowHeight = 38;
+    self.sessionsTable.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    [self.sessionsTable addTableColumn:[[NSTableColumn alloc] initWithIdentifier:@"session"]];
+    self.sessionsTable.dataSource = self;
+    self.sessionsTable.delegate = self;
+    self.sessionsTable.accessibilityLabel = @"Saved sessions";
+    self.sessions = nil;
+    self.sessionsKey = nil;
+    NSScrollView *list = [NSScrollView new];
+    list.documentView = self.sessionsTable;
+    list.drawsBackground = NO;
+    list.hasVerticalScroller = YES;
+    NSView *listCard = Card(list);
+    [listCard.widthAnchor constraintEqualToConstant:330].active = YES;
+    self.savedDetail = Scroller();
+    NSStackView *split = Stack(NSUserInterfaceLayoutOrientationHorizontal, 14, @[listCard, self.savedDetail]);
+    split.alignment = NSLayoutAttributeTop;
+    [listCard.heightAnchor constraintEqualToAnchor:split.heightAnchor].active = YES;
+    [self.savedDetail.heightAnchor constraintEqualToAnchor:split.heightAnchor].active = YES;
+    [split setHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+
+    self.savedChangesOnly = [NSButton checkboxWithTitle:@"Changes only" target:self action:@selector(updateSavedDetail)];
+    self.savedShare = [self shareMenu:nil];
+    self.savedHint = Note(@"");
+    NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
+    FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
+        Label(@"Saved Data", 20, NSFontWeightSemibold, NSColor.labelColor), Spacer(), self.savedChangesOnly, self.savedShare
+    ]));
+    FullWidth(body, self.savedHint);
+    FullWidth(body, split);
+    self.page = [NSView new];
+    Fill(self.page, body, 0, 0);
+    Fill(self.host, self.page, 0, 0);
+}
+
+// Reloads the session list when a new session is saved, keeping the selection by file name.
+- (void)updateSavedPage {
+    NSString *key = [Fields(self.state[@"Saved"]) description];
+    if (!self.sessions || ![key isEqualToString:self.sessionsKey]) {
+        NSArray *selected = [self.sessions objectsAtIndexes:self.sessionsTable.selectedRowIndexes] ?: @[];
+        NSArray *files = [selected valueForKey:@"File"];
+        self.sessionsKey = key;
+        char *json = macstream_sessions();
+        self.sessions = JSONItems(json);
+        [self.sessionsTable reloadData];
+        NSMutableIndexSet *rows = [NSMutableIndexSet new];
+        [self.sessions enumerateObjectsUsingBlock:^(NSDictionary *session, NSUInteger index, BOOL *stop) {
+            if ([files containsObject:session[@"File"]]) [rows addIndex:index];
+        }];
+        if (!rows.count && self.sessions.count) [rows addIndex:0];
+        [self.sessionsTable selectRowIndexes:rows byExtendingSelection:NO];
+        [self updateSavedDetail];
+    }
+    NSString *error = String(self.state[@"SaveError"]);
+    if (error.length) self.savedHint.stringValue = error;
+}
+
+- (void)updateSavedDetail {
+    NSIndexSet *rows = self.sessionsTable.selectedRowIndexes;
+    NSArray *picked = [self.sessions objectsAtIndexes:rows];
+    self.savedShare.enabled = picked.count == 1;
+    self.savedChangesOnly.enabled = picked.count == 2;
+    NSString *hint = self.sessions.count
+        ? @"Health checks, Signal Map reads and ECU evidence runs are saved automatically. ⌘-click a second session of the same kind to compare them."
+        : @"Nothing saved yet. Health checks, Signal Map reads and ECU evidence runs are saved here automatically, with the VIN and time.";
+    NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    if (!picked.count) {
+        if (self.sessions.count) FullWidth(list, Card(Note(@"Choose a session.")));
+    } else if (picked.count == 2 && ![picked[0][@"Kind"] isEqual:picked[1][@"Kind"]]) {
+        FullWidth(list, Card(Note([NSString stringWithFormat:@"A %@ and a %@ can't be compared. ⌘-click two sessions of the same kind.",
+            String(picked[0][@"Title"]), String(picked[1][@"Title"])])));
+    } else {
+        NSString *first = String(picked[0][@"File"]), *second = picked.count > 1 ? String(picked[1][@"File"]) : @"";
+        char *json = macstream_session((char *)first.UTF8String, (char *)second.UTF8String);
+        NSData *data = [NSData dataWithBytes:json length:strlen(json)];
+        free(json);
+        NSDictionary *result = Fields([NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]);
+        NSDictionary *session = Fields(result[@"Session"]);
+        if (String(result[@"Error"]).length) FullWidth(list, Card(Note([@"MacStream couldn't read this session: " stringByAppendingString:String(result[@"Error"])])));
+        else [self insertSession:session into:list];
+    }
+    self.savedHint.stringValue = String(self.state[@"SaveError"]).length ? String(self.state[@"SaveError"]) : hint;
+    [self.host layoutSubtreeIfNeeded];
+    SetDocument(self.savedDetail, list);
+}
+
+- (void)insertSession:(NSDictionary *)session into:(NSStackView *)list {
+    BOOL changedOnly = self.savedChangesOnly.enabled && self.savedChangesOnly.state == NSControlStateValueOn;
+    NSStackView *header = Stack(NSUserInterfaceLayoutOrientationVertical, 4, @[]);
+    NSStackView *titleLine = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[Label(String(session[@"Title"]), 16, NSFontWeightSemibold, NSColor.labelColor)]);
+    if ([session[@"Demo"] boolValue]) [titleLine addArrangedSubview:Chip(@"DEMO")];
+    FullWidth(header, titleLine);
+    NSMutableArray *facts = [NSMutableArray arrayWithObject:DisplayTime(String(session[@"Time"]))];
+    if (String(session[@"VIN"]).length) [facts addObject:[@"VIN " stringByAppendingString:String(session[@"VIN"])]];
+    if (String(session[@"Adapter"]).length) [facts addObject:String(session[@"Adapter"])];
+    FullWidth(header, Note([facts componentsJoinedByString:@" · "]));
+    NSString *previous = String(session[@"Previous"]);
+    if (previous.length) {
+        NSInteger changes = [session[@"Changes"] integerValue];
+        FullWidth(header, Note([NSString stringWithFormat:@"%ld %@ compared with %@.", (long)changes,
+            changes == 1 ? @"difference" : @"differences", DisplayTime(previous)]));
+    }
+    FullWidth(list, Card(header));
+    NSString *module = nil;
+    NSStackView *group = nil;
+    NSUInteger shown = 0;
+    for (NSDictionary *row in Items(session[@"Rows"])) {
+        NSString *change = String(row[@"Change"]), *status = String(row[@"Status"]), *detail = String(row[@"Detail"]);
+        if (changedOnly && !change.length) continue;
+        if (!group || ![String(row[@"Module"]) isEqualToString:module]) {
+            module = String(row[@"Module"]);
+            group = Stack(NSUserInterfaceLayoutOrientationVertical, 4, @[]);
+            FullWidth(group, Label(module.length ? module : @"Records", 14, NSFontWeightSemibold, NSColor.labelColor));
+            FullWidth(list, Card(group));
+        }
+        NSTextField *name = Label(String(row[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor);
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
+        name.toolTip = name.stringValue;
+        [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        BOOL bytes = [status isEqualToString:@"READ OK"];
+        NSTextField *value = Label(bytes ? detail : status, 12, NSFontWeightRegular, NSColor.labelColor);
+        if (bytes) value.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+        value.lineBreakMode = NSLineBreakByTruncatingTail;
+        value.toolTip = value.stringValue;
+        [value setContentCompressionResistancePriority:NSLayoutPriorityWindowSizeStayPut - 1 forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSMutableArray *cells = [NSMutableArray arrayWithObjects:name, Spacer(), value, nil];
+        if (String(row[@"Evidence"]).length) [cells addObject:EvidenceCell(String(row[@"Evidence"]))];
+        NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, cells);
+        [line.heightAnchor constraintEqualToConstant:22].active = YES;
+        FullWidth(group, line);
+        if (!bytes && detail.length) FullWidth(group, Note(detail));
+        if (change.length) {
+            NSTextField *note = Note(change);
+            note.textColor = NSColor.systemOrangeColor;
+            FullWidth(group, note);
+        }
+        shown++;
+    }
+    if (!shown) FullWidth(list, Card(Note(changedOnly ? @"No changes between these sessions." : @"This session has no rows.")));
 }
 
 - (void)updateOverview {
@@ -1160,6 +1572,11 @@ static Dashboard *dashboard;
     NSString *vin = String(self.state[@"VIN"]);
     NSString *vinLabel = connected ? @"VIN  " : @"Last VIN  ";
     self.vehicleInfo.stringValue = vin.length ? [vinLabel stringByAppendingString:vin] : @"VIN unavailable";
+    NSDictionary *info = [self vinInfo];
+    NSString *decoded = Trimmed([NSString stringWithFormat:@"%@ %@", [info[@"ModelYear"] integerValue] ? info[@"ModelYear"] : @"", String(info[@"Manufacturer"])]);
+    NSString *profile = [[self vehicleProfile] isEqualToString:@"tundra"] ? @"2023 Tundra pages" : @"Standard OBD-II and UDS pages";
+    self.profileInfo.stringValue = decoded.length ? [NSString stringWithFormat:@"%@ · %@", decoded, profile] : profile;
+    [self updateAssistant];
     ShowChip(self.connectionChip, !connected ? @"OFFLINE" : [self.state[@"Demo"] boolValue] ? @"DEMO" : @"CONNECTED");
     NSString *scanned = String(self.state[@"ScanTime"]);
     self.scanInfo.stringValue = scanned.length ? [@"Last module scan  " stringByAppendingString:scanned] : @"No module scan yet";
@@ -1221,7 +1638,7 @@ static Dashboard *dashboard;
 
 - (void)buildDataPage:(BOOL)codes {
     self.scan = [NSButton buttonWithTitle:@"Scan Modules" target:self action:@selector(scanModules:)];
-    self.reportButton = [NSButton buttonWithTitle:@"Copy Report" target:self action:@selector(copyReport:)];
+    self.codesShare = [self shareMenu:@"scan"];
     self.live = [NSButton buttonWithTitle:@"Start Live Data" target:self action:@selector(toggleLive:)];
     self.liveMode = [NSSegmentedControl segmentedControlWithLabels:@[@"Graph", @"Table"] trackingMode:NSSegmentSwitchTrackingSelectOne
         target:self action:@selector(liveModeChanged:)];
@@ -1240,7 +1657,7 @@ static Dashboard *dashboard;
     [self.live.widthAnchor constraintEqualToConstant:130].active = YES;
     NSTextField *title = Label(codes ? @"Trouble Codes" : @"Live Data", 20, NSFontWeightSemibold, NSColor.labelColor);
     NSStackView *bar = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8,
-        codes ? @[title, Spacer(), self.reportButton, self.scan]
+        codes ? @[title, Spacer(), self.codesShare, self.scan]
               : @[title, Spacer(), self.liveMode, self.liveItems, self.liveFreeze, self.liveRecord, self.live]);
     self.scroll = [NSScrollView new];
     self.scroll.hasVerticalScroller = YES;
@@ -1468,14 +1885,14 @@ static Dashboard *dashboard;
 
 - (NSView *)tundraEvidence {
     self.evidenceRead = [NSButton buttonWithTitle:@"Read Evidence" target:self action:@selector(readControlEvidence:)];
-    self.evidenceCopy = [NSButton buttonWithTitle:@"Copy Evidence" target:self action:@selector(copyControlEvidence:)];
+    self.evidenceShare = [self shareMenu:@"evidence"];
     self.evidenceSummary = Note(@"");
     self.evidenceRows = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[]);
     self.renderedEvidence = nil;
     NSStackView *panel = Stack(NSUserInterfaceLayoutOrientationVertical, 12, @[]);
     FullWidth(panel, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
         Label(@"Main Body read checks", 16, NSFontWeightSemibold, NSColor.labelColor),
-        Spacer(), self.evidenceCopy, self.evidenceRead
+        Spacer(), self.evidenceShare, self.evidenceRead
     ]));
     FullWidth(panel, self.evidenceSummary);
     FullWidth(panel, self.evidenceRows);
@@ -1486,7 +1903,7 @@ static Dashboard *dashboard;
     NSArray *evidence = Items(self.state[@"Evidence"]);
     self.evidenceRead.enabled = connected && !busy;
     self.evidenceRead.title = evidence.count ? @"Read Again" : @"Read Evidence";
-    self.evidenceCopy.enabled = evidence.count > 0 && !busy;
+    self.evidenceShare.enabled = [self savedFile:@"evidence"] && !busy;
     NSString *previous = String(self.state[@"EvidencePreviousTime"]);
     NSString *hint;
     if (busy) {
@@ -1504,7 +1921,6 @@ static Dashboard *dashboard;
     self.evidenceHint = hint;
     self.evidenceSummary.stringValue = hint;
     self.renderedEvidence = evidence;
-    self.evidenceCopy.title = @"Copy Evidence";
     ClearRows(self.evidenceRows);
     for (NSDictionary *row in evidence) {
         NSStackView *item = Stack(NSUserInterfaceLayoutOrientationVertical, 2, @[]);
@@ -1523,7 +1939,7 @@ static Dashboard *dashboard;
 
 - (NSView *)tundraSignalMap {
     self.signalMapRead = [NSButton buttonWithTitle:@"Read All" target:self action:@selector(readSignalMap:)];
-    self.signalMapCopy = [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copySignalMap:)];
+    self.signalMapShare = [self shareMenu:@"signal-map"];
     self.signalMapChangedOnly = [NSButton checkboxWithTitle:@"Changes only" target:self action:@selector(signalMapFilterChanged:)];
     self.signalMapSummary = Note(@"");
     self.signalMapFilter = [NSSearchField new];
@@ -1538,7 +1954,7 @@ static Dashboard *dashboard;
     NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
     FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
         Label(@"Main Body and engine records", 16, NSFontWeightSemibold, NSColor.labelColor),
-        Spacer(), self.signalMapFilter, self.signalMapChangedOnly, self.signalMapCopy, self.signalMapRead
+        Spacer(), self.signalMapFilter, self.signalMapChangedOnly, self.signalMapShare, self.signalMapRead
     ]));
     FullWidth(body, self.signalMapSummary);
     self.recordInspector = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
@@ -1587,7 +2003,7 @@ static Dashboard *dashboard;
     NSString *filter = Trimmed(self.signalMapFilter.stringValue);
     self.signalMapRead.enabled = available && !busy;
     self.signalMapRead.title = read ? @"Read Again" : @"Read All";
-    self.signalMapCopy.enabled = read && !busy;
+    self.signalMapShare.enabled = [self savedFile:@"signal-map"] && !busy;
     NSString *previous = String(self.state[@"SignalMapPreviousTime"]);
     NSString *hint;
     if (busy) {
@@ -1607,7 +2023,6 @@ static Dashboard *dashboard;
     self.signalMapHint = key;
     self.signalMapSummary.stringValue = hint;
     self.renderedSignalMap = rows;
-    self.signalMapCopy.title = @"Copy";
     NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
     self.signalRowViews = [NSMutableDictionary new];
     NSUInteger shown = 0;
@@ -1876,9 +2291,287 @@ static Dashboard *dashboard;
     self.renderedOpenings = openings;
 }
 
+#pragma mark Settings
+
+- (void)applyAppSettings {
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    NSInteger interval = [settings integerForKey:@"LiveInterval"] ?: 1000;
+    macstream_action("live-interval", "", "", "", (char *)@(interval).stringValue.UTF8String);
+    macstream_action("logging", "", "", "", [settings boolForKey:@"DiagnosticLogging"] ? "on" : "off");
+}
+
+- (void)showSettings:(id)sender {
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    if (!self.settingsWindow) {
+        self.settingsAdapter = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        for (NSMenuItem *item in self.driver.itemArray) {
+            [self.settingsAdapter addItemWithTitle:item.title];
+            self.settingsAdapter.lastItem.representedObject = item.representedObject;
+        }
+        self.settingsAdapter.target = self;
+        self.settingsAdapter.action = @selector(defaultAdapterChanged:);
+        NSSegmentedControl *(^choice)(NSString *, NSArray<NSString *> *) = ^NSSegmentedControl *(NSString *key, NSArray<NSString *> *labels) {
+            NSSegmentedControl *control = [NSSegmentedControl segmentedControlWithLabels:labels trackingMode:NSSegmentSwitchTrackingSelectOne
+                target:self action:@selector(unitChanged:)];
+            control.identifier = key;
+            NSUInteger index = [labels indexOfObject:[settings stringForKey:key] ?: labels[0]];
+            control.selectedSegment = index == NSNotFound ? 0 : index;
+            return control;
+        };
+        NSPopUpButton *interval = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+        for (NSArray *option in @[@[@"Every 0.5 seconds", @500], @[@"Every second", @1000], @[@"Every 2 seconds", @2000], @[@"Every 5 seconds", @5000]]) {
+            [interval addItemWithTitle:option[0]];
+            interval.lastItem.tag = [option[1] integerValue];
+        }
+        [interval selectItemWithTag:[settings integerForKey:@"LiveInterval"] ?: 1000];
+        interval.target = self;
+        interval.action = @selector(intervalChanged:);
+        NSButton *logging = [NSButton checkboxWithTitle:@"Write each diagnostic request and reply to a log" target:self action:@selector(loggingChanged:)];
+        logging.state = [settings boolForKey:@"DiagnosticLogging"] ? NSControlStateValueOn : NSControlStateValueOff;
+        self.logNote = Note(@"For troubleshooting an adapter or a module that doesn't answer. Main Body, Signal Map and Customize reads over WiCAN aren't logged yet.");
+        [self.logNote.widthAnchor constraintEqualToConstant:330].active = YES;
+        NSStackView *log = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[logging, self.logNote,
+            [NSButton buttonWithTitle:@"Show Log in Finder" target:self action:@selector(showLog:)]]);
+        NSTextField *(^name)(NSString *) = ^NSTextField *(NSString *text) { return Label(text, 13, NSFontWeightRegular, NSColor.labelColor); };
+        NSGridView *grid = [NSGridView gridViewWithViews:@[
+            @[name(@"Default adapter:"), self.settingsAdapter],
+            @[name(@"Speed:"), choice(@"SpeedUnit", @[@"km/h", @"mph"])],
+            @[name(@"Temperature:"), choice(@"TemperatureUnit", @[@"°C", @"°F"])],
+            @[name(@"Live Data refresh:"), interval],
+            @[name(@"Diagnostic logging:"), log],
+        ]];
+        grid.rowSpacing = 14;
+        grid.columnSpacing = 10;
+        grid.rowAlignment = NSGridRowAlignmentFirstBaseline;
+        [grid columnAtIndex:0].xPlacement = NSGridCellPlacementTrailing;
+        NSView *content = [NSView new];
+        Fill(content, grid, 22, 28);
+        self.settingsWindow = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100)
+            styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable backing:NSBackingStoreBuffered defer:NO];
+        self.settingsWindow.title = @"Settings";
+        self.settingsWindow.releasedWhenClosed = NO;
+        self.settingsWindow.contentView = content;
+        [self.settingsWindow setContentSize:content.fittingSize];
+        [self.settingsWindow center];
+    }
+    NSString *driver = [settings stringForKey:@"Driver"] ?: self.driver.selectedItem.representedObject;
+    for (NSMenuItem *item in self.settingsAdapter.itemArray)
+        if ([item.representedObject isEqual:driver]) [self.settingsAdapter selectItem:item];
+    [self.settingsWindow makeKeyAndOrderFront:nil];
+}
+
+- (void)defaultAdapterChanged:(NSPopUpButton *)sender {
+    [NSUserDefaults.standardUserDefaults setObject:sender.selectedItem.representedObject forKey:@"Driver"];
+    if ([self.state[@"Connected"] boolValue]) return; // the Home form follows once the session ends
+    [self.driver selectItemAtIndex:sender.indexOfSelectedItem];
+    [self driverChanged:nil];
+}
+
+- (void)unitChanged:(NSSegmentedControl *)sender {
+    [NSUserDefaults.standardUserDefaults setObject:[sender labelForSegment:sender.selectedSegment] forKey:sender.identifier];
+    // A recording's header names its units, so a change ends it rather than mixing units in one file.
+    [self stopRecording];
+    [self render];
+    if (self.tab == 2 && self.frozenSignals) [self renderRows:NO];
+}
+
+- (void)intervalChanged:(NSPopUpButton *)sender {
+    [NSUserDefaults.standardUserDefaults setInteger:sender.selectedTag forKey:@"LiveInterval"];
+    [self applyAppSettings];
+}
+
+- (void)loggingChanged:(NSButton *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn forKey:@"DiagnosticLogging"];
+    [self applyAppSettings];
+}
+
+- (void)showLog:(id)sender {
+    char *path = macstream_log_path();
+    NSString *log = [NSString stringWithUTF8String:path];
+    free(path);
+    if ([NSFileManager.defaultManager fileExistsAtPath:log]) [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[[NSURL fileURLWithPath:log]]];
+    else self.logNote.stringValue = @"No log yet. Turn logging on, then connect and read the vehicle.";
+}
+
+#pragma mark Select Vehicle
+
+- (void)selectVehicle:(id)sender {
+    if (self.window.attachedSheet) return;
+    self.vehicleSheetInfo = Note(@"");
+    self.vehicleSheetInfo.selectable = YES;
+    self.vehicleSheetRead = [NSButton buttonWithTitle:@"Read VIN" target:self action:@selector(readVIN:)];
+    self.tundraChoice = [NSButton radioButtonWithTitle:@"2023 Toyota Tundra" target:self action:@selector(vehicleChoice:)];
+    self.otherChoice = [NSButton radioButtonWithTitle:@"Another vehicle" target:self action:@selector(vehicleChoice:)];
+    NSString *stored = [self storedProfile];
+    NSDictionary *info = [self vinInfo];
+    BOOL tundra = [[self vehicleProfile] isEqualToString:@"tundra"];
+    // A suggestion for a VIN not chosen yet: 5TF is Toyota's Texas truck plant code and this Tundra generation began in 2022.
+    if (!stored && [info[@"Valid"] boolValue]) tundra = [info[@"WMI"] isEqualToString:@"5TF"] && [info[@"ModelYear"] integerValue] >= 2022;
+    (tundra ? self.tundraChoice : self.otherChoice).state = NSControlStateValueOn;
+    NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(closeVehicleSheet:)];
+    cancel.keyEquivalent = @"\e";
+    self.vehicleSheetSave = [NSButton buttonWithTitle:@"Use This Vehicle" target:self action:@selector(saveVehicle:)];
+    self.vehicleSheetSave.keyEquivalent = @"\r";
+    NSStackView *content = Stack(NSUserInterfaceLayoutOrientationVertical, 12, @[]);
+    [content.widthAnchor constraintEqualToConstant:440].active = YES;
+    FullWidth(content, Label(@"Select Vehicle", 15, NSFontWeightSemibold, NSColor.labelColor));
+    FullWidth(content, self.vehicleSheetInfo);
+    [content addArrangedSubview:self.vehicleSheetRead];
+    FullWidth(content, Stack(NSUserInterfaceLayoutOrientationVertical, 3, @[self.tundraChoice,
+        Note(@"Adds Data List, Active Tests, Customize, Signal Map, ECU Evidence and Catalog, which use the Tundra's own module records.")]));
+    FullWidth(content, Stack(NSUserInterfaceLayoutOrientationVertical, 3, @[self.otherChoice,
+        Note(@"Trouble Codes, Live Data and Saved Data over standard OBD-II and UDS.")]));
+    for (NSStackView *option in [content.arrangedSubviews subarrayWithRange:NSMakeRange(3, 2)])
+        [option.arrangedSubviews[1].widthAnchor constraintEqualToConstant:420].active = YES;
+    FullWidth(content, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[Spacer(), cancel, self.vehicleSheetSave]));
+    NSView *view = [NSView new];
+    Fill(view, content, 20, 24);
+    self.vehicleSheet = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 100, 100) styleMask:NSWindowStyleMaskTitled
+        backing:NSBackingStoreBuffered defer:NO];
+    self.vehicleSheet.contentView = view;
+    [self updateVehicleSheet];
+    [self.vehicleSheet setContentSize:view.fittingSize];
+    [self.window beginSheet:self.vehicleSheet completionHandler:nil];
+}
+
+- (void)updateVehicleSheet {
+    BOOL connected = [self.state[@"Connected"] boolValue], busy = [self.state[@"Busy"] boolValue], demo = [self.state[@"Demo"] boolValue];
+    NSString *vin = String(self.state[@"VIN"]);
+    NSDictionary *info = [self vinInfo];
+    NSMutableArray *lines = [NSMutableArray new];
+    if (!vin.length) {
+        [lines addObject:connected ? @"The vehicle hasn't reported a VIN. Select Read VIN with the ignition on."
+                                   : @"No VIN yet. Connect to read it, or choose a vehicle now and it applies until a VIN is read."];
+    } else {
+        [lines addObject:[@"VIN  " stringByAppendingString:vin]];
+        if (demo) {
+            [lines addObject:@"Simulated vehicle. The demo always shows the 2023 Tundra pages."];
+        } else if (![info[@"Valid"] boolValue]) {
+            [lines addObject:@"This isn't 17 valid VIN characters, so it can't be decoded."];
+        } else {
+            NSMutableArray *facts = [NSMutableArray new];
+            if ([info[@"ModelYear"] integerValue]) [facts addObject:[NSString stringWithFormat:@"%@ model year", info[@"ModelYear"]]];
+            [facts addObject:String(info[@"Manufacturer"]).length ? info[@"Manufacturer"] : [@"Manufacturer code " stringByAppendingString:String(info[@"WMI"])]];
+            NSString *country = String(info[@"Country"]);
+            [facts addObject:country.length ? [NSString stringWithFormat:@"%@, %@", country, String(info[@"Region"])] : String(info[@"Region"])];
+            [lines addObject:[facts componentsJoinedByString:@" · "]];
+            [lines addObject:[info[@"CheckDigitOK"] boolValue] ? @"Check digit matches." : @"Check digit doesn't match, so a character may have been misread."];
+            [lines addObject:@"Model and engine aren't decoded. They come from Toyota's own VIN tables, which MacStream doesn't have."];
+        }
+    }
+    self.vehicleSheetInfo.stringValue = [lines componentsJoinedByString:@"\n"];
+    self.vehicleSheetRead.hidden = vin.length > 0 || !connected;
+    self.vehicleSheetRead.enabled = connected && !busy && ![self.driver.selectedItem.representedObject isEqual:@"kwp"];
+    self.tundraChoice.enabled = self.otherChoice.enabled = self.vehicleSheetSave.enabled = !demo;
+}
+
+- (void)vehicleChoice:(NSButton *)sender {
+    // The two options sit in separate stacks, so AppKit doesn't group them.
+    self.tundraChoice.state = sender == self.tundraChoice ? NSControlStateValueOn : NSControlStateValueOff;
+    self.otherChoice.state = sender == self.otherChoice ? NSControlStateValueOn : NSControlStateValueOff;
+}
+
+- (void)readVIN:(id)sender { [self send:@"read-vin"]; }
+
+- (void)saveVehicle:(id)sender {
+    NSString *profile = self.tundraChoice.state == NSControlStateValueOn ? @"tundra" : @"other";
+    NSString *vin = String(self.state[@"VIN"]);
+    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    if (vin.length) [settings setObject:profile forKey:[@"VehicleProfile." stringByAppendingString:vin]];
+    [settings setObject:profile forKey:@"VehicleProfile"];
+    [self closeVehicleSheet:nil];
+    [self render];
+}
+
+- (void)closeVehicleSheet:(id)sender {
+    [self.window endSheet:self.vehicleSheet];
+    self.vehicleSheet = nil;
+}
+
+#pragma mark Connection assistant
+
+- (NSView *)buildAssistant {
+    NSStackView *guide = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[]);
+    FullWidth(guide, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Getting started"), Spacer(),
+        [NSButton buttonWithTitle:@"Done" target:self action:@selector(closeAssistant:)]]));
+    NSMutableArray *icons = [NSMutableArray new], *steps = [NSMutableArray new];
+    self.assistantReadVIN = [NSButton buttonWithTitle:@"Read VIN" target:self action:@selector(readVIN:)];
+    for (NSInteger i = 0; i < 3; i++) {
+        NSImageView *icon = [NSImageView new];
+        icon.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
+        [icon.widthAnchor constraintEqualToConstant:20].active = YES;
+        NSTextField *text = Note(@"");
+        text.textColor = NSColor.labelColor;
+        NSStackView *step = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[icon, text]);
+        step.alignment = NSLayoutAttributeFirstBaseline;
+        if (i == 2) [step addArrangedSubview:self.assistantReadVIN];
+        FullWidth(guide, step);
+        [icons addObject:icon];
+        [steps addObject:text];
+    }
+    self.assistantIcons = icons;
+    self.assistantSteps = steps;
+    self.assistant = Card(guide);
+    return self.assistant;
+}
+
+// Three steps from the live state: choose the adapter, check it answers, read the VIN.
+- (void)updateAssistant {
+    self.assistant.hidden = [NSUserDefaults.standardUserDefaults boolForKey:@"AssistantDone"];
+    if (self.assistant.hidden) return;
+    BOOL connected = [self.state[@"Connected"] boolValue], busy = [self.state[@"Busy"] boolValue];
+    NSString *status = String(self.state[@"Status"]), *vin = String(self.state[@"VIN"]), *details = String(self.state[@"Details"]);
+    BOOL failed = [status isEqualToString:@"Connection failed"], kwp = [self.driver.selectedItem.representedObject isEqual:@"kwp"];
+    // Each step: 0 to do, 1 done, 2 needs attention, 3 working.
+    NSArray *steps = @[
+        [self.state[@"Demo"] boolValue] ? @[@1, @"Demo session, so no adapter is needed."] :
+        connected ? @[@1, [@"Adapter: " stringByAppendingString:self.driver.selectedItem.title]] :
+        @[@(failed || busy), [NSString stringWithFormat:@"Choose your adapter below (now %@) and fill in its address if MacStream can't find it. To look around first, select Try Demo in the toolbar.",
+            self.driver.selectedItem.title]],
+        connected && [status isEqualToString:@"Adapter connected"] ? @[@2, [@"The adapter answered but the vehicle didn't: " stringByAppendingString:details]] :
+        connected ? @[@1, [NSString stringWithFormat:@"Connected to %@.", String(self.state[@"Adapter"])]] :
+        failed ? @[@2, [NSString stringWithFormat:@"The adapter didn't answer: %@ Check the address, cable or Wi-Fi, then select Connect again.", details]] :
+        busy ? @[@3, @"Checking that the adapter answers…"] : @[@0, @"Select Connect. MacStream checks that the adapter answers."],
+        vin.length ? @[@1, [NSString stringWithFormat:@"VIN %@. Choose the vehicle with Select Vehicle in the Vehicle session card.", vin]] :
+        connected && kwp ? @[@0, @"K-line ECUs don't report a VIN. Choose the vehicle with File > Select Vehicle."] :
+        connected ? @[@(busy ? 3 : 0), @"Read the VIN with the ignition on. MacStream then asks which vehicle this is."] :
+        @[@0, @"After connecting, MacStream reads the VIN and asks which vehicle this is."],
+    ];
+    NSArray *symbols = @[@"circle", @"checkmark.circle.fill", @"exclamationmark.circle.fill", @"ellipsis.circle"];
+    NSArray *colors = @[NSColor.tertiaryLabelColor, NSColor.systemGreenColor, NSColor.systemOrangeColor, NSColor.secondaryLabelColor];
+    NSArray *names = @[@"To do", @"Done", @"Needs attention", @"In progress"];
+    [steps enumerateObjectsUsingBlock:^(NSArray *step, NSUInteger i, BOOL *stop) {
+        NSInteger state = [step[0] integerValue];
+        self.assistantIcons[i].image = [NSImage imageWithSystemSymbolName:symbols[state] accessibilityDescription:names[state]];
+        self.assistantIcons[i].contentTintColor = colors[state];
+        self.assistantSteps[i].stringValue = step[1];
+    }];
+    self.assistantReadVIN.hidden = !connected || vin.length || kwp;
+    self.assistantReadVIN.enabled = !busy;
+}
+
+- (void)closeAssistant:(id)sender {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"AssistantDone"];
+    [self updateOverview];
+}
+
+- (void)showAssistant:(id)sender {
+    [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"AssistantDone"];
+    [self showPage:0];
+}
+
 - (void)render {
+    if ([self applyVehicleProfile]) return;
     NSInteger tab = self.tab;
     BOOL connected = [self.state[@"Connected"] boolValue], busy = [self.state[@"Busy"] boolValue];
+    NSString *vin = String(self.state[@"VIN"]);
+    // A VIN never chosen for asks once per run which vehicle it is.
+    if (connected && !busy && ![self.state[@"Demo"] boolValue] && vin.length && ![vin isEqualToString:self.promptedVIN] &&
+        ![self storedProfile] && !self.window.attachedSheet) {
+        self.promptedVIN = vin;
+        [self selectVehicle:nil];
+    }
+    if (self.vehicleSheet) [self updateVehicleSheet];
     NSString *status = String(self.state[@"Status"]);
     if ([self.state[@"Demo"] boolValue]) {
         if (connected) status = @"Demo session";
@@ -1913,11 +2606,17 @@ static Dashboard *dashboard;
             Fill(self.host, self.page, 0, 0);
         } else if (tab == 3) {
             [self buildTundraPage];
+        } else if (tab == 5) {
+            [self buildSavedPage];
         } else {
             [self buildDataPage:tab == 1];
         }
     }
     if (tab == 0) return;
+    if (tab == 5) {
+        [self updateSavedPage];
+        return;
+    }
     if (tab == 3) {
         [self updateTundraPage];
         return;
@@ -1928,7 +2627,6 @@ static Dashboard *dashboard;
 
 - (void)renderRows:(BOOL)codes {
     NSRect oldBounds = self.scroll.contentView.bounds;
-    self.reportButton.title = @"Copy Report";
     self.rows = Stack(NSUserInterfaceLayoutOrientationVertical, 9, @[]);
     if (codes) [self insertModules];
     else [self insertSignals];
@@ -1945,7 +2643,7 @@ static Dashboard *dashboard;
     BOOL connected = [self.state[@"Connected"] boolValue];
     self.scan.enabled = connected && !busy;
     self.scan.title = busy ? @"Working…" : @"Scan Modules";
-    self.reportButton.enabled = modules.count > 0 && !busy;
+    self.codesShare.enabled = [self savedFile:@"scan"] && !busy;
     if (modules.count == 0) {
         NSString *hint = @"Connect an adapter or start a demo, then scan for trouble codes.";
         if (busy) hint = @"Waiting for diagnostic responses…";
@@ -2019,7 +2717,7 @@ static Dashboard *dashboard;
     if (self.sampleTimes.count > 60) [self.sampleTimes removeObjectAtIndex:0];
     if (!self.recordHandle) return;
     NSMutableArray *fields = [NSMutableArray arrayWithObject:[self recordTime:self.sampleTimes.lastObject]];
-    for (NSDictionary *signal in Items(self.state[@"Signals"]))
+    for (NSDictionary *signal in DisplaySignals(Items(self.state[@"Signals"])))
         [fields addObject:Items(signal[@"History"]).count ? String(signal[@"Reading"]) : @""];
     [self writeRecordLine:fields];
 }
@@ -2082,14 +2780,12 @@ static Dashboard *dashboard;
         }
         self.recordName = name;
         NSMutableArray *header = [NSMutableArray arrayWithObject:@"Time"];
-        for (NSDictionary *signal in Items(self.state[@"Signals"]))
+        for (NSDictionary *signal in DisplaySignals(Items(self.state[@"Signals"])))
             [header addObject:[NSString stringWithFormat:@"%@ (%@)", signal[@"Name"], signal[@"Unit"]]];
         [self writeRecordLine:header];
         [self render];
     }];
 }
-
-static NSString *Reading(double value) { return [NSString stringWithFormat:@"%.1f", value]; }
 
 static NSView *ValueCell(NSString *text, CGFloat width, BOOL header) {
     NSTextField *label = header ? Label(text, 11, NSFontWeightSemibold, NSColor.secondaryLabelColor) : Label(text, 13, NSFontWeightRegular, NSColor.labelColor);
@@ -2102,7 +2798,7 @@ static NSView *ValueCell(NSString *text, CGFloat width, BOOL header) {
 }
 
 - (void)insertSignals {
-    NSArray *signals = self.frozenSignals ?: Items(self.state[@"Signals"]);
+    NSArray *signals = DisplaySignals(self.frozenSignals ?: Items(self.state[@"Signals"]));
     NSArray *names = [signals valueForKey:@"Name"];
     NSArray *hidden = [self hiddenLiveItems];
     if (![names isEqualToArray:self.liveItemNames]) {

@@ -1,0 +1,68 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"macstream/internal/diag"
+)
+
+func TestSessionsSaveCompareAndExport(t *testing.T) {
+	dir := t.TempDir()
+	sessionDir = func() (string, error) { return dir, nil }
+
+	state := viewState{VIN: "JTDDEM00000000001", Adapter: "Simulated Toyota · CAN", Demo: true}
+	record(&state, savedSession{Kind: "signal-map", Time: "2026-12-05T13:00:00-05:00", Rows: []evidenceReading{
+		{Module: "Main Body", Name: "0x101A · Door", Status: "READ OK", Detail: "00"},
+		{Module: "Main Body", Name: "0x1019 · Door", Status: "READ OK", Detail: "01"},
+	}})
+	older := state.Saved["signal-map"]
+	// Same second again: must not overwrite the first file.
+	record(&state, savedSession{Kind: "signal-map", Time: "2026-12-05T13:00:00-05:00", Rows: []evidenceReading{
+		{Module: "Main Body", Name: "0x101A · Door", Status: "READ OK", Detail: "01"},
+		{Module: "Engine", Name: "0x1040 · Fuel cut", Status: "READ OK", Detail: "00"},
+	}})
+	newer := state.Saved["signal-map"]
+	if state.SaveError != "" || older == "" || newer == older {
+		t.Fatalf("saved %q and %q, error %q", older, newer, state.SaveError)
+	}
+	record(&state, savedSession{Kind: "scan", Time: "2026-12-05T14:00:00-05:00", Modules: []diag.Module{
+		{Name: "Stored powertrain codes", Address: "0x7E0", Result: "1 reported", Codes: []diag.Code{{Code: "P0420", Status: "Stored", Detail: "Powertrain"}}},
+	}})
+
+	list := listSessions()
+	if len(list) != 3 || list[0].Kind != "scan" || list[0].Summary != "1 module · 1 trouble code" || list[0].Rows != nil {
+		t.Fatalf("list = %+v", list)
+	}
+
+	compared, err := viewSession(newer, older)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changes := map[string]string{}
+	for _, row := range compared.Rows {
+		changes[row.Name] = row.Change
+	}
+	if compared.Changes != 3 || changes["0x101A · Door"] != "Data changed · previous 00" ||
+		changes["0x1040 · Fuel cut"] != "New in this session" || changes["0x1019 · Door"] != "Gone · was READ OK" {
+		t.Fatalf("compare = %d %v", compared.Changes, changes)
+	}
+	if _, err := viewSession(newer, list[0].File); err == nil {
+		t.Fatal("compared a Signal Map read with a health check")
+	}
+
+	csv, _ := exportSession(list[0].File, "csv")
+	if !strings.Contains(csv, "Stored powertrain codes,P0420,,Stored,Powertrain,") {
+		t.Fatalf("csv = %q", csv)
+	}
+	report, _ := exportSession(list[0].File, "report")
+	if !strings.Contains(report, "VIN: JTDDEM00000000001") || !strings.Contains(report, "  P0420 · Stored\n      Powertrain\n") {
+		t.Fatalf("report = %q", report)
+	}
+
+	for _, name := range []string{"../escape.json", "/etc/passwd", "notes.txt", ""} {
+		if _, err := loadSession(name); err == nil {
+			t.Fatalf("loaded %q", name)
+		}
+	}
+}
