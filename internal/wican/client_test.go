@@ -149,12 +149,14 @@ func TestMainBodySwitches(t *testing.T) {
 func TestMainBodyEvidence(t *testing.T) {
 	replies := map[string]string{
 		"22101A": `{"ok":true,"payload":"40 04 62 10 1A 00 AA BB"}`,
-		"22F181": `{"ok":true,"payload":"40 10 0A 62 F1 81 41 42"}`,
+		"22F181": `{"ok":true,"payload":"40 10 14 62 F1 81 01 38","raw":"758 40 10 14 62 F1 81 01 38\r758 40 21 39 32 32 46 30 43\r758 40 22 30 31 31 30 30 00\r758 40 23 00 00 00 00 00 00"}`,
 		"22F186": `{"ok":true,"payload":"40 04 62 F1 86 01"}`,
-		"222820": `{"ok":false,"error":"negative response","raw":"40 03 7F 22 31"}`,
+		"222820": `{"ok":true,"raw":"NO DATA","error":"no payload in response"}`,
 		"22221B": `{"ok":true,"payload":"40 05 62 22 1B 01 02 FF"}`,
+		"2211E5": `{"ok":true,"payload":"40 04 62 11 E5 00"}`,
+		"221073": `{"ok":true,"payload":"40 04 62 10 73 01"}`,
 		"22224A": `{"ok":true,"payload":"40 04 62 22 4A 00"}`,
-		"22224C": `{"ok":false,"raw":"40 03 7F 22 31"}`,
+		"22224C": `{"ok":false,"raw":"758 40 03 7F 22 31"}`,
 		"22224D": `{"ok":true,"payload":"40 04 62 22 4D 01"}`,
 		"222275": `{"ok":true,"payload":"40 04 62 22 75 00"}`,
 		"222276": `{"ok":true,"payload":"40 04 62 22 76 03"}`,
@@ -168,9 +170,18 @@ func TestMainBodyEvidence(t *testing.T) {
 		}
 		var request map[string]string
 		err := json.NewDecoder(r.Body).Decode(&request)
-		reply := replies[request["cmd"]]
+		cmd := request["cmd"]
+		reply := replies[cmd]
+		expectedInit := mainBodyInit + map[string]string{
+			"22F181": "ATFCSH750;ATFCSD40300000;ATFCSM1;",
+			"22F186": "ATFCSM0;ATAT0;ATSTFA;",
+			"222820": "ATFCSM0;ATAT0;ATSTFA;",
+		}[cmd]
+		if cmd == "22221B" && request["init"] == mainBodyInit+"ATFCSM0;ATAT1;ATST32;" {
+			expectedInit = request["init"]
+		}
 		if err != nil || r.Method != "POST" || r.URL.Path != "/api/autopid/test" || reply == "" ||
-			request["type"] != "specific" || request["init"] != "ATSH750;ATCEA40;ATCER40;ATCRA758;" {
+			request["type"] != "specific" || request["init"] != expectedInit {
 			t.Errorf("unexpected evidence request: %v (%v)", request, err)
 			w.WriteHeader(400)
 			return
@@ -187,10 +198,12 @@ func TestMainBodyEvidence(t *testing.T) {
 	got := bus.MainBodyEvidence()
 	want := []MainBodyRecord{
 		{ID: 0x101A, Data: []byte{0}},
-		{ID: 0xF181, Err: ErrMainBodySegmented},
+		{ID: 0xF181, Data: []byte("\x018922F0C01100\x00\x00\x00\x00")},
 		{ID: 0xF186, Data: []byte{1}},
-		{ID: 0x2820, Err: MainBodyNRC(0x31)},
+		{ID: 0x2820, Err: diag.ErrNoReply},
 		{ID: 0x221B, Data: []byte{1, 2}},
+		{ID: 0x11E5, Data: []byte{0}},
+		{ID: 0x1073, Data: []byte{1}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("record count = %d, want %d", len(got), len(want))
@@ -223,8 +236,12 @@ func TestMainBodyEvidence(t *testing.T) {
 	if _, err := bus.ReadCustomizeRecord(0x2042); err == nil {
 		t.Fatal("non-Main-Body preference accepted on the Main Body route")
 	}
-	for _, frame := range []string{"41 04 62 F1 81 01", "40 04 62 F1 86 01", "40 06 62 F1 81 01",
-		"40 10 0A 62 F1 82 41 42", "40 03 7F 2F 31"} {
+	for _, frame := range []string{
+		"41 04 62 F1 81 01", "40 04 62 F1 86 01", "40 06 62 F1 81 01",
+		"40 10 0A 62 F1 82 41 42", "40 03 7F 2F 31",
+		"40 10 0A 62 F1 81 41 42 40 22 43 44 45 46 47 00",
+		"40 10 0A 62 F1 81 41 42 41 21 43 44 45 46 47 00",
+	} {
 		var code MainBodyNRC
 		if data, err := parseMainBodyReply(0x22, []byte{0xF1, 0x81}, frame); err == nil || errors.As(err, &code) ||
 			errors.Is(err, ErrMainBodySegmented) || len(data) != 0 {
@@ -284,5 +301,76 @@ func TestSetMechanicalWindowClose(t *testing.T) {
 				t.Errorf("requests = %d, want %d", count, len(steps))
 			}
 		})
+	}
+}
+
+func TestISOTPPayload(t *testing.T) {
+	for _, test := range []struct {
+		name, raw, rx string
+		extended      bool
+		want          string
+		err           error
+	}{
+		{"main body single", "758 40 04 62 10 1A 01", "758", true, "62101A01", nil},
+		{"engine single", "708 05 62 1F 0C 0B CD", "708", false, "621F0C0BCD", nil},
+		{"pending then reply", "708 03 7F 22 78\r708 04 62 1F 0D 00", "708", false, "621F0D00", nil},
+		{"multi frame", "758 40 10 0F 62 10 ED 01\n758 40 21 01 00 01 00 00\n758 40 22 00 00 00 00 00\n758 40 23 00 00", "758", true,
+			"6210ED010100010000000000000000", nil},
+		{"lost frame", "758 40 10 0F 62 10 ED 01\n758 40 21 01 00 01 00 00", "758", true, "", ErrMainBodySegmented},
+		{"no data", "NO DATA", "708", false, "", diag.ErrNoReply},
+		{"other module ignored", "7E8 03 41 0D 00", "708", false, "", diag.ErrNoReply},
+	} {
+		got, err := isoTPPayload(test.raw, test.rx, test.extended)
+		if test.err != nil {
+			if !errors.Is(err, test.err) {
+				t.Errorf("%s: got error %v, want %v", test.name, err, test.err)
+			}
+			continue
+		}
+		if err != nil || fmt.Sprintf("%X", got) != test.want {
+			t.Errorf("%s: got %X, %v; want %s", test.name, got, err, test.want)
+		}
+	}
+}
+
+func TestReadDataID(t *testing.T) {
+	var inits []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"device_type":"wican_pro","fw_version":"6.0.0-beta.5"}`)
+			return
+		}
+		var request map[string]string
+		json.NewDecoder(r.Body).Decode(&request)
+		inits = append(inits, request["init"])
+		switch request["cmd"] {
+		case "221026":
+			io.WriteString(w, `{"ok":true,"raw":"758 40 04 62 10 26 01"}`)
+		case "221F0C":
+			io.WriteString(w, `{"ok":true,"raw":"708 05 62 1F 0C 0B CD"}`)
+		default:
+			io.WriteString(w, `{"ok":true,"raw":"708 03 7F 22 31"}`)
+		}
+	}))
+	defer server.Close()
+	client, err := Open(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data, err := client.ReadDataID(MainBodyECU, 0x1026); err != nil || !bytes.Equal(data, []byte{1}) {
+		t.Fatalf("main body read: %X, %v", data, err)
+	}
+	if data, err := client.ReadDataID(EngineECU, 0x1F0C); err != nil || !bytes.Equal(data, []byte{0x0B, 0xCD}) {
+		t.Fatalf("engine read: %X, %v", data, err)
+	}
+	var code MainBodyNRC
+	if _, err := client.ReadDataID(EngineECU, 0x1234); !errors.As(err, &code) || code != 0x31 {
+		t.Fatalf("unsupported read: %v", err)
+	}
+	if _, err := client.ReadDataID("Seat", 0x1000); err == nil {
+		t.Fatal("unknown module accepted")
+	}
+	if !strings.Contains(inits[0], "ATSH750") || !strings.Contains(inits[1], "ATSH700") || !strings.Contains(inits[1], "ATFCSM0") {
+		t.Fatalf("unexpected init sequences %q", inits)
 	}
 }

@@ -247,9 +247,17 @@ static NSView *AtTop(NSView *content) {
 @property NSTextField *blowerHint;
 @property NSButton *evidenceRead;
 @property NSButton *evidenceCopy;
+@property NSTextField *evidenceSummary;
 @property NSStackView *evidenceRows;
 @property NSArray *renderedEvidence;
 @property NSString *evidenceHint;
+@property NSButton *signalMapRead;
+@property NSButton *signalMapCopy;
+@property NSButton *signalMapChangedOnly;
+@property NSTextField *signalMapSummary;
+@property NSScrollView *signalMapScroll;
+@property NSArray *renderedSignalMap;
+@property NSString *signalMapHint;
 @property NSButton *reportButton;
 @property NSScrollView *scroll;
 @property NSStackView *rows;
@@ -425,12 +433,35 @@ static Dashboard *dashboard;
 - (void)copyControlEvidence:(id)sender {
     NSMutableString *report = [NSMutableString stringWithFormat:@"MacStream · Main Body read evidence\n%@\n%@\n",
         String(self.state[@"Adapter"]), String(self.state[@"EvidenceTime"])];
+    NSString *previous = String(self.state[@"EvidencePreviousTime"]);
+    if (previous.length) [report appendFormat:@"Compared with %@\n", previous];
     for (NSDictionary *row in Items(self.state[@"Evidence"])) {
         [report appendFormat:@"\n%@\t%@\t%@", String(row[@"Name"]), String(row[@"Status"]), String(row[@"Detail"])];
+        NSString *change = String(row[@"Change"]);
+        if (change.length) [report appendFormat:@"\t%@", change];
     }
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
     self.evidenceCopy.title = @"Copied";
+}
+- (void)readSignalMap:(id)sender { [self send:@"read-signals"]; }
+- (void)signalMapFilterChanged:(id)sender {
+    self.renderedSignalMap = nil;
+    [self updateTundraPage];
+}
+- (void)copySignalMap:(id)sender {
+    NSMutableString *report = [NSMutableString stringWithFormat:@"MacStream · Tundra signal map\n%@\n%@\n",
+        String(self.state[@"Adapter"]), String(self.state[@"SignalMapTime"])];
+    NSString *previous = String(self.state[@"SignalMapPreviousTime"]);
+    if (previous.length) [report appendFormat:@"Compared with %@\n", previous];
+    for (NSDictionary *row in Items(self.state[@"SignalMap"])) {
+        [report appendFormat:@"\n%@\t%@\t%@", String(row[@"Name"]), String(row[@"Status"]), String(row[@"Detail"])];
+        NSString *change = String(row[@"Change"]);
+        if (change.length) [report appendFormat:@"\t%@", change];
+    }
+    [NSPasteboard.generalPasteboard clearContents];
+    [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
+    self.signalMapCopy.title = @"Copied";
 }
 - (void)demoLampTest:(id)sender {
     [self send:[self.state[@"DemoLampRunning"] boolValue] ? @"demo-lamp-stop" : @"demo-lamp-start"];
@@ -722,6 +753,7 @@ static Dashboard *dashboard;
 - (NSView *)tundraEvidence {
     self.evidenceRead = [NSButton buttonWithTitle:@"Read Evidence" target:self action:@selector(readControlEvidence:)];
     self.evidenceCopy = [NSButton buttonWithTitle:@"Copy Evidence" target:self action:@selector(copyControlEvidence:)];
+    self.evidenceSummary = Note(@"");
     self.evidenceRows = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[]);
     self.renderedEvidence = nil;
     NSStackView *panel = Stack(NSUserInterfaceLayoutOrientationVertical, 12, @[]);
@@ -729,7 +761,7 @@ static Dashboard *dashboard;
         Label(@"Main Body read checks", 16, NSFontWeightSemibold, NSColor.labelColor),
         Spacer(), self.evidenceCopy, self.evidenceRead
     ]));
-    FullWidth(panel, Note(@"Check ECU identification, response lengths and negative response codes before planning a vehicle test."));
+    FullWidth(panel, self.evidenceSummary);
     FullWidth(panel, self.evidenceRows);
     return AtTop(Card(panel));
 }
@@ -737,15 +769,27 @@ static Dashboard *dashboard;
 - (void)updateTundraEvidence:(BOOL)connected busy:(BOOL)busy {
     NSArray *evidence = Items(self.state[@"Evidence"]);
     self.evidenceRead.enabled = connected && !busy;
+    self.evidenceRead.title = evidence.count ? @"Read Again" : @"Read Evidence";
     self.evidenceCopy.enabled = evidence.count > 0 && !busy;
-    NSString *hint = busy ? @"Waiting for Main Body replies…" : connected ? @"Ready to read with the truck awake."
-        : @"Connect a WiCAN Pro v6 with the truck awake.";
+    NSString *previous = String(self.state[@"EvidencePreviousTime"]);
+    NSString *hint;
+    if (busy) {
+        hint = @"Waiting for Main Body replies…";
+    } else if (previous.length) {
+        NSInteger changes = [self.state[@"EvidenceChanges"] integerValue];
+        hint = [NSString stringWithFormat:@"%ld %@ compared with %@.", (long)changes,
+            changes == 1 ? @"difference" : @"differences", previous];
+    } else if (evidence.count) {
+        hint = @"Move one switch by hand, then read again to compare.";
+    } else {
+        hint = connected ? @"Ready to read with the truck awake." : @"Connect a WiCAN Pro v6 with the truck awake.";
+    }
     if ([hint isEqualToString:self.evidenceHint] && [evidence isEqualToArray:self.renderedEvidence]) return;
     self.evidenceHint = hint;
+    self.evidenceSummary.stringValue = hint;
     self.renderedEvidence = evidence;
     self.evidenceCopy.title = @"Copy Evidence";
     ClearRows(self.evidenceRows);
-    if (!evidence.count) FullWidth(self.evidenceRows, Note(hint));
     for (NSDictionary *row in evidence) {
         NSStackView *item = Stack(NSUserInterfaceLayoutOrientationVertical, 2, @[]);
         FullWidth(item, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
@@ -755,8 +799,101 @@ static Dashboard *dashboard;
         NSTextField *detail = Note(String(row[@"Detail"]));
         detail.maximumNumberOfLines = 2;
         FullWidth(item, detail);
+        NSString *change = String(row[@"Change"]);
+        if (change.length) FullWidth(item, Note(change));
         FullWidth(self.evidenceRows, item);
     }
+}
+
+- (NSView *)tundraSignalMap {
+    self.signalMapRead = [NSButton buttonWithTitle:@"Read All" target:self action:@selector(readSignalMap:)];
+    self.signalMapCopy = [NSButton buttonWithTitle:@"Copy" target:self action:@selector(copySignalMap:)];
+    self.signalMapChangedOnly = [NSButton checkboxWithTitle:@"Changes only" target:self action:@selector(signalMapFilterChanged:)];
+    self.signalMapSummary = Note(@"");
+    self.signalMapScroll = [NSScrollView new];
+    self.signalMapScroll.hasVerticalScroller = YES;
+    self.signalMapScroll.drawsBackground = NO;
+    [self.signalMapScroll setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+    self.renderedSignalMap = nil;
+    self.signalMapHint = nil;
+    NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
+    FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
+        Label(@"Main Body and engine records", 16, NSFontWeightSemibold, NSColor.labelColor),
+        Spacer(), self.signalMapChangedOnly, self.signalMapCopy, self.signalMapRead
+    ]));
+    FullWidth(body, self.signalMapSummary);
+    FullWidth(body, self.signalMapScroll);
+    NSView *view = [NSView new];
+    Fill(view, body, 0, 0);
+    return view;
+}
+
+- (void)updateTundraSignalMap:(BOOL)available busy:(BOOL)busy {
+    NSArray *rows = Items(self.state[@"SignalMap"]);
+    BOOL changedOnly = self.signalMapChangedOnly.state == NSControlStateValueOn;
+    self.signalMapRead.enabled = available && !busy;
+    self.signalMapRead.title = rows.count ? @"Read Again" : @"Read All";
+    self.signalMapCopy.enabled = rows.count > 0 && !busy;
+    NSString *previous = String(self.state[@"SignalMapPreviousTime"]);
+    NSString *hint;
+    if (busy) {
+        hint = @"Reading Main Body and engine records. A full pass takes about 30 seconds.";
+    } else if (previous.length) {
+        NSInteger changes = [self.state[@"SignalMapChanges"] integerValue];
+        hint = [NSString stringWithFormat:@"%ld %@ compared with %@.", (long)changes,
+            changes == 1 ? @"difference" : @"differences", previous];
+    } else if (rows.count) {
+        hint = @"Change one thing on the truck, such as a door, window or light switch, then read again.";
+    } else {
+        hint = available ? @"Reads every Data List record that answered on this truck, with service 0x22 only."
+            : @"Connect a WiCAN Pro v6 with the truck awake, or use Try Demo.";
+    }
+    NSString *key = [hint stringByAppendingString:changedOnly ? @"|changes" : @"|all"];
+    if ([key isEqualToString:self.signalMapHint] && [rows isEqualToArray:self.renderedSignalMap]) return;
+    self.signalMapHint = key;
+    self.signalMapSummary.stringValue = hint;
+    self.renderedSignalMap = rows;
+    self.signalMapCopy.title = @"Copy";
+    NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    NSUInteger shown = 0;
+    for (NSDictionary *row in rows) {
+        NSString *change = String(row[@"Change"]), *status = String(row[@"Status"]);
+        if (changedOnly && !change.length) continue;
+        NSTextField *name = Label(String(row[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor);
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
+        name.toolTip = name.stringValue;
+        [name setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
+        NSView *value = Chip(status);
+        if ([status isEqualToString:@"READ OK"]) {
+            NSTextField *bytes = Label(String(row[@"Detail"]), 12, NSFontWeightRegular, NSColor.labelColor);
+            bytes.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+            value = bytes;
+        }
+        NSStackView *item = Stack(NSUserInterfaceLayoutOrientationVertical, 2, @[]);
+        FullWidth(item, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[name, Spacer(), value]));
+        if (change.length) {
+            NSTextField *note = Note(change);
+            note.textColor = NSColor.systemOrangeColor;
+            FullWidth(item, note);
+        }
+        FullWidth(list, item);
+        shown++;
+    }
+    if (!shown && rows.count) FullWidth(list, Card(Note(@"No changes in this read.")));
+    [self.host layoutSubtreeIfNeeded];
+    CGFloat width = self.signalMapScroll.contentSize.width;
+    NSView *document = [[ScrollDocument alloc] initWithFrame:NSMakeRect(0, 0, width, 1)];
+    document.autoresizingMask = NSViewWidthSizable;
+    list.translatesAutoresizingMaskIntoConstraints = NO;
+    [document addSubview:list];
+    [NSLayoutConstraint activateConstraints:@[
+        [list.topAnchor constraintEqualToAnchor:document.topAnchor],
+        [list.leadingAnchor constraintEqualToAnchor:document.leadingAnchor],
+        [list.trailingAnchor constraintEqualToAnchor:document.trailingAnchor]
+    ]];
+    self.signalMapScroll.documentView = document;
+    [document layoutSubtreeIfNeeded];
+    [document setFrameSize:NSMakeSize(width, ceil(NSHeight(list.frame)))];
 }
 
 - (NSView *)tundraCatalog {
@@ -838,16 +975,20 @@ static Dashboard *dashboard;
         section.hidden = index != (NSUInteger)selection;
     }];
     if (selection == 3 && !self.catalogScroll.documentView) [self filterTundraCatalog];
+    if (selection == 5) {
+        self.signalMapHint = nil;
+        [self updateTundraPage];
+    }
 }
 
 - (void)buildTundraPage {
     NSTextField *title = Label(@"2023 Toyota Tundra", 24, NSFontWeightSemibold, NSColor.labelColor);
     self.tundraSession = Label(@"", 12, NSFontWeightMedium, NSColor.secondaryLabelColor);
-    self.tundraTabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Data List", @"Active Tests", @"Customize", @"Catalog", @"ECU Evidence"]
+    self.tundraTabs = [NSSegmentedControl segmentedControlWithLabels:@[@"Data List", @"Active Tests", @"Customize", @"Catalog", @"ECU Evidence", @"Signal Map"]
         trackingMode:NSSegmentSwitchTrackingSelectOne target:self action:@selector(tundraSectionChanged:)];
     self.tundraTabs.selectedSegment = 0;
     NSView *content = [NSView new];
-    self.tundraSections = @[[self tundraDataList], [self tundraActiveTests], [self tundraCustomize], [self tundraCatalog], [self tundraEvidence]];
+    self.tundraSections = @[[self tundraDataList], [self tundraActiveTests], [self tundraCustomize], [self tundraCatalog], [self tundraEvidence], [self tundraSignalMap]];
     for (NSView *section in self.tundraSections) Fill(content, section, 0, 0);
     NSStackView *workspace = Stack(NSUserInterfaceLayoutOrientationVertical, 12, @[]);
     FullWidth(workspace, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[title, Spacer(), self.tundraSession]));
@@ -864,6 +1005,7 @@ static Dashboard *dashboard;
     BOOL demo = [self.state[@"Connected"] boolValue] && [self.state[@"Demo"] boolValue];
     BOOL busy = [self.state[@"Busy"] boolValue];
     [self updateTundraEvidence:connected busy:busy];
+    [self updateTundraSignalMap:connected || demo busy:busy];
     [self updateTundraSettings];
     self.tundraSession.stringValue = demo ? @"SIMULATED VEHICLE" : connected ? @"WiCAN" : @"OFFLINE";
     self.bodyRead.enabled = self.openingsRead.enabled = connected && !busy;

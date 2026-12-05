@@ -273,12 +273,12 @@ func (c *Client) SetMechanicalWindowClose(enabled bool) error {
 	if enabled {
 		value = 1
 	}
-	if _, err := c.mainBodyRequest(0x10, []byte{0x03}); err != nil {
+	if _, err := c.mainBodyRequest(mainBodyInit, 0x10, []byte{0x03}); err != nil {
 		return fmt.Errorf("could not enter the extended Main Body session: %w", err)
 	}
 	id := MechanicalWindowCloseID
-	_, writeErr := c.mainBodyRequest(0x2E, []byte{byte(id >> 8), byte(id)}, value)
-	_, sessionErr := c.mainBodyRequest(0x10, []byte{0x01})
+	_, writeErr := c.mainBodyRequest(mainBodyInit, 0x2E, []byte{byte(id >> 8), byte(id)}, value)
+	_, sessionErr := c.mainBodyRequest(mainBodyInit, 0x10, []byte{0x01})
 	// A lost adapter reply can still leave the ECU changed. Verify before reporting the outcome.
 	actual, readErr := c.ReadMechanicalWindowClose()
 	if readErr != nil {
@@ -308,14 +308,27 @@ func (code MainBodyNRC) Error() string {
 	return fmt.Sprintf("ECU returned negative response code 0x%02X", byte(code))
 }
 
-var ErrMainBodySegmented = errors.New("matching ISO-TP first frame received")
+var ErrMainBodySegmented = errors.New("incomplete Main Body ISO-TP response")
 
-// MainBodyEvidence reads a fixed list of identity and control-related records.
+const mainBodyInit = "ATSH750;ATCEA40;ATCER40;ATCRA758;"
+
+// MainBodyEvidence reads a fixed list of identity, settings, and status records.
 func (c *Client) MainBodyEvidence() []MainBodyRecord {
-	ids := []uint16{uint16(FrontLeftDoor), 0xF181, 0xF186, 0x2820, 0x221B}
+	ids := []uint16{uint16(FrontLeftDoor), 0xF181, 0xF186, 0x2820, 0x221B, 0x11E5, 0x1073}
 	records := make([]MainBodyRecord, 0, len(ids))
 	for _, id := range ids {
-		data, err := c.readMainBodyRecord(id)
+		init := mainBodyInit
+		switch id {
+		case 0xF181:
+			// Extended-address flow control must include the target address.
+			init += "ATFCSH750;ATFCSD40300000;ATFCSM1;"
+		case 0xF186, 0x2820:
+			init += "ATFCSM0;ATAT0;ATSTFA;"
+		case 0x221B:
+			// Restore the adapter's automatic timing after the slower reads.
+			init += "ATFCSM0;ATAT1;ATST32;"
+		}
+		data, err := c.mainBodyRequest(init, 0x22, []byte{byte(id >> 8), byte(id)})
 		records = append(records, MainBodyRecord{ID: id, Data: data, Err: err})
 	}
 	return records
@@ -333,11 +346,11 @@ func (c *Client) readMainBodyBinary(id uint16) (byte, error) {
 }
 
 func (c *Client) readMainBodyRecord(id uint16) ([]byte, error) {
-	return c.mainBodyRequest(0x22, []byte{byte(id >> 8), byte(id)})
+	return c.mainBodyRequest(mainBodyInit, 0x22, []byte{byte(id >> 8), byte(id)})
 }
 
-func (c *Client) mainBodyRequest(service byte, identifier []byte, data ...byte) ([]byte, error) {
-	request := fmt.Appendf(nil, `{"cmd":"%02X%X%X","init":"ATSH750;ATCEA40;ATCER40;ATCRA758;","type":"specific"}`, service, identifier, data)
+func (c *Client) mainBodyRequest(init string, service byte, identifier []byte, data ...byte) ([]byte, error) {
+	request := fmt.Appendf(nil, `{"cmd":"%02X%X%X","init":%q,"type":"specific"}`, service, identifier, data, init)
 	var reply struct {
 		OK      bool
 		Payload string
@@ -347,20 +360,138 @@ func (c *Client) mainBodyRequest(service byte, identifier []byte, data ...byte) 
 	if err := c.call(http.MethodPost, "/api/autopid/test", request, &reply); err != nil {
 		return nil, err
 	}
-	if !reply.OK {
-		// The adapter can report a negative ECU response as a failed test.
-		for _, response := range []string{reply.Payload, reply.Raw} {
-			var code MainBodyNRC
-			if _, err := parseMainBodyReply(service, identifier, response); errors.As(err, &code) || errors.Is(err, ErrMainBodySegmented) {
-				return nil, err
-			}
+	if strings.TrimSpace(reply.Payload) == "" && strings.EqualFold(strings.TrimSpace(reply.Raw), "NO DATA") {
+		return nil, fmt.Errorf("%w: WiCAN reported NO DATA", diag.ErrNoReply)
+	}
+	var parseErr error
+	for _, response := range []string{reply.Payload, mainBodyRawPayload(reply.Raw)} {
+		if strings.TrimSpace(response) == "" {
+			continue
 		}
+		data, err := parseMainBodyReply(service, identifier, response)
+		var code MainBodyNRC
+		if (reply.OK && err == nil) || errors.As(err, &code) {
+			return data, err
+		}
+		if parseErr == nil || errors.Is(err, ErrMainBodySegmented) {
+			parseErr = err
+		}
+	}
+	if !reply.OK && !errors.Is(parseErr, ErrMainBodySegmented) {
 		if reply.Error != "" {
 			return nil, fmt.Errorf("WiCAN Main Body request failed: %.160s", reply.Error)
 		}
 		return nil, diag.ErrNoReply
 	}
-	return parseMainBodyReply(service, identifier, reply.Payload)
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	return nil, diag.ErrNoReply
+}
+
+// SignalECU names a module the Signal Map reads with service 0x22 only.
+type SignalECU string
+
+const (
+	MainBodyECU SignalECU = "Main Body"
+	EngineECU   SignalECU = "Engine"
+)
+
+// ReadDataID reads one Data List record. Read Main Body before Engine in a pass:
+// the engine init returns flow control to automatic for later standard PID reads.
+func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
+	var init, rx string
+	extended := false
+	switch ecu {
+	case MainBodyECU:
+		init, rx, extended = mainBodyInit+"ATFCSH750;ATFCSD40300000;ATFCSM1;", "758", true
+	case EngineECU:
+		// The 2023 Tundra engine ECU answers enhanced reads at 0x700, not 0x7E0.
+		init, rx = "ATCEA;ATCER;ATFCSM0;ATCRA708;ATSH700;", "708"
+	default:
+		return nil, errors.New("unknown signal module")
+	}
+	request := fmt.Appendf(nil, `{"cmd":"22%04X","init":%q,"type":"specific"}`, id, init)
+	var reply struct{ Raw string }
+	if err := c.call(http.MethodPost, "/api/autopid/test", request, &reply); err != nil {
+		return nil, err
+	}
+	data, err := isoTPPayload(reply.Raw, rx, extended)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) >= 3 && data[0] == 0x7F && data[1] == 0x22 {
+		return nil, MainBodyNRC(data[2])
+	}
+	if len(data) < 3 || data[0] != 0x62 || data[1] != byte(id>>8) || data[2] != byte(id) {
+		return nil, fmt.Errorf("unexpected reply for %s 0x%04X", ecu, id)
+	}
+	return data[3:], nil
+}
+
+// isoTPPayload reassembles the reply frames WiCAN prints with headers on.
+// shortcut: consecutive-frame sequence numbers are not checked; the length check catches a dropped frame.
+func isoTPPayload(raw, rx string, extended bool) ([]byte, error) {
+	var payload []byte
+	total := -1
+	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != rx {
+			continue
+		}
+		frame, err := hex.DecodeString(strings.Join(fields[1:], ""))
+		if err != nil {
+			return nil, fmt.Errorf("invalid reply frame %q", line)
+		}
+		if extended {
+			frame = frame[1:]
+		}
+		if len(frame) == 0 {
+			continue
+		}
+		switch frame[0] >> 4 {
+		case 0:
+			n := int(frame[0] & 0x0F)
+			if n == 0 || n >= len(frame) {
+				return nil, fmt.Errorf("invalid single frame %q", line)
+			}
+			if n == 3 && frame[1] == 0x7F && frame[3] == 0x78 {
+				continue // response pending
+			}
+			return frame[1 : 1+n], nil
+		case 1:
+			if len(frame) < 2 {
+				return nil, fmt.Errorf("invalid first frame %q", line)
+			}
+			total = int(frame[0]&0x0F)<<8 | int(frame[1])
+			payload = append(payload[:0], frame[2:]...)
+		case 2:
+			if total >= 0 {
+				payload = append(payload, frame[1:]...)
+			}
+		}
+		if total >= 0 && len(payload) >= total {
+			return payload[:total], nil
+		}
+	}
+	if total >= 0 {
+		return nil, fmt.Errorf("%w: received %d of %d bytes", ErrMainBodySegmented, len(payload), total)
+	}
+	return nil, diag.ErrNoReply
+}
+
+func mainBodyRawPayload(raw string) string {
+	var frames []string
+	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\r' || r == '\n' }) {
+		fields := strings.Fields(line)
+		if len(fields) > 1 && fields[0] == "758" {
+			frames = append(frames, fields[1:]...)
+		}
+	}
+	if len(frames) != 0 {
+		return strings.Join(frames, " ")
+	}
+	return raw
 }
 
 func parseMainBodyReply(service byte, identifier []byte, response string) ([]byte, error) {
@@ -369,9 +500,25 @@ func parseMainBodyReply(service byte, identifier []byte, response string) ([]byt
 		return nil, fmt.Errorf("invalid Main Body reply for %02X %X", service, identifier)
 	}
 	prefix := append([]byte{service + 0x40}, identifier...)
-	if service == 0x22 && frame[1]&0xF0 == 0x10 && (int(frame[1]&0xF)<<8|int(frame[2])) > 6 &&
-		bytes.HasPrefix(frame[3:], prefix) {
-		return nil, ErrMainBodySegmented
+	if service == 0x22 && frame[1]&0xF0 == 0x10 && bytes.HasPrefix(frame[3:], prefix) {
+		total := int(frame[1]&0x0F)<<8 | int(frame[2])
+		if total > 6 {
+			want := total - len(prefix)
+			data := bytes.Clone(frame[3+len(prefix) : min(8, len(frame))])
+			sequence := byte(1)
+			for offset := 8; offset < len(frame) && len(data) < want; offset += 8 {
+				next := frame[offset:min(offset+8, len(frame))]
+				if len(next) < 3 || next[0] != 0x40 || next[1] != 0x20|sequence {
+					return nil, fmt.Errorf("invalid Main Body ISO-TP continuation %X for %02X %X", sequence, service, identifier)
+				}
+				data = append(data, next[2:]...)
+				sequence = (sequence + 1) & 0x0F
+			}
+			if len(data) >= want {
+				return data[:want], nil
+			}
+			return nil, fmt.Errorf("%w: received %d of %d data bytes", ErrMainBodySegmented, len(data), want)
+		}
 	}
 	length := int(frame[1])
 	if length >= 2 && length <= 6 && length+2 <= len(frame) {

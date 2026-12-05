@@ -46,7 +46,7 @@ The [Customize option list](cmd/macstream/tundra_settings.json) combines catalog
 
 The shared ECU category table links `JBUnity_P5.ddb` to command group 449 through its category key at byte 68. REA confirmed that offset in the `KgpDataCtrl.dll:0x100331D4` category comparator. The previous lookup also included group 418. That key belongs to the lane departure alert category. The extractor now derives the group directly from the Main Body category record.
 
-MacStream's **ECU Evidence** section sends five fixed reads using the existing Main Body WiCAN transport.
+MacStream's **ECU Evidence** section sends seven fixed reads using the existing Main Body WiCAN transport. Take a reading with the truck awake, change one switch or opening by hand, then choose **Read Again**. MacStream compares the reply status and successful data with the previous capture from that connection. **Copy Evidence** includes the time of the preceding capture and the differences beside the affected records.
 
 | Read | Purpose |
 | --- | --- |
@@ -55,8 +55,42 @@ MacStream's **ECU Evidence** section sends five fixed reads using the existing M
 | `0xF186` active diagnostic session | Group 449 defines this read of the current session state. |
 | `0x2820` interior lamps | Checks whether the Active Test identifier responds to a read and shows its returned length. |
 | `0x221B` interior lights on unlock | Captures the current setting record as raw bytes. |
+| `0x11E5` rear sliding glass | Includes the live glass position record in before-and-after comparisons. |
+| `0x1073` headlight switch | Includes the live switch record in before-and-after comparisons. |
 
-A matching short response shows only its declared data bytes. An ECU negative response displays the numeric code. A matching ISO-TP first frame is marked **SEGMENTED** until the complete response can be checked. The copied report includes the adapter, capture time, and results. Compare the identity response against the fitted ECU before relying on the catalog's commands. [WiCAN AutoPID test reference](https://docs.meatpi.com/wican-pro/reference/http-api/vehicle/)
+A complete response shows only its declared data bytes. An ECU negative response displays its numeric code. **SEGMENTED** means the response ended before the declared length, and **NO REPLY** includes the adapter's `NO DATA` outcome. The copied report includes the adapter, capture time, and results. Compare the identity response against the fitted ECU before relying on the catalog's commands. [WiCAN AutoPID test reference](https://docs.meatpi.com/wican-pro/reference/http-api/vehicle/)
+
+The owner supplied this MacStream capture from WiCAN Pro firmware `6.0.0-beta.5` on December 4, 2026 at 4:06:58 p.m. EST.
+
+| Read | Result | Evidence |
+| --- | --- | --- |
+| `0x101A` driver lock reference | Read OK | One data byte, `01`. |
+| `0xF181` application software identification | Segmented | First frame received. The full record and its length are unverified. |
+| `0xF186` active diagnostic session | Unavailable | MacStream reported `invalid Main Body reply for 22 F186`. |
+| `0x2820` interior lamps | Unavailable | MacStream reported `invalid Main Body reply for 22 2820`. |
+| `0x221B` interior lights on unlock | Read OK | One data byte, `01`, from the customization setting. |
+
+The two successful reads establish one-byte records on this truck. The invalid replies leave support for those reads unresolved. The report contains no ignition or sleep state, so parked availability is unverified.
+
+A follow-up USB test on the same firmware completed all five reads using service `0x22`. WiCAN initially returned `NO DATA` with no payload for `0xF186` and `0x2820`. MacStream had attempted to decode that empty payload as a frame. Both reads returned one byte on retry with a longer fixed wait, and both also answered in subsequent tests with normal adaptive timing. The cause of the initial missed replies remains unverified.
+
+| Read | Follow-up result |
+| --- | --- |
+| `0xF181` | 17 data bytes across four ISO-TP frames after enabling extended-address flow control. The record contains ASCII `8922F0C01100` between an initial `01` and four zero bytes. |
+| `0xF186` | One data byte, `01`. |
+| `0x2820` | One data byte, `00`. See the controlled lamp check below. |
+
+#### Controlled lamp check
+
+On December 4, 2026, the owner operated the overhead switch and driver's door by hand. MacStream's WiCAN transport sent only `22 28 20` and took three reads in each condition.
+
+| Time (EST) | Physical condition | Data bytes |
+| --- | --- | --- |
+| 4:23:50 p.m. | Manual OFF, interior lamps off | `00`, `00`, `00` |
+| 4:24:11 p.m. | Manual ON, interior lamps lit | `00`, `00`, `00` |
+| 4:24:56–57 p.m. | Switch in DOOR mode, driver's door open, interior lamps lit | `00`, `00`, `00` |
+
+The read stayed at `00` across all nine replies. It cannot distinguish lamp output in the tested conditions. The catalog identifies the same ID for the Illuminated Entry Active Test, but this check leaves the meaning of the read byte unresolved.
 
 This inventory starts with the North American Techstream V18.00.008 catalog and the owner's 2023 Tundra Limited CrewMax 4×4. Toyota's catalog covers many vehicles and option packages. A catalog entry establishes that Techstream knows the label. A live read establishes that this truck answers it. A controlled change establishes what the result represents.
 
@@ -112,6 +146,34 @@ The specific camera teardown identifies a Sony GVIF serializer and onsemi AS0149
 For Mac capture, use the SVM-06's HDMI output and a **Cam Link 4K** if direct USB UVC capture is unavailable. The vendor lists Windows and Linux for the SVM-06's USB path. Elgato documents QuickTime capture on macOS via Cam Link 4K. On a USB-C-only Mac, use a USB 3 data adapter for the Cam Link's USB-A plug. Test the SVM-06's built-in pattern first, then check for receiver link lock and record a short clip from the bed camera in QuickTime Player. The HDMI path addresses Mac capture after the camera link is working. [SVM-06 hardware manual](https://www.net-vision.co.jp/sv-english/dl/SVM-06_Hardware_Specification_1.1.pdf) · [Elgato QuickTime instructions](https://help.elgato.com/hc/en-us/articles/28052718963469-Using-QuickTime-to-record-with-Elgato-Devices-on-macOS)
 
 **Questions for NetVision or Denkei.** Can you bench-decode a Toyota `86790-0C250` camera with an AS0149AT and Sony GVIF, using the `O36` shielded differential pair and separate 7–8 V camera supply? Which receiver and cable does it require? Does it stream without the parking assist ECU, and can you supply a single preconfigured capture setup that produces HDMI without Windows configuration on the owner's side?
+
+### Module scan, December 4, 2026
+
+With WiCAN Pro firmware `6.0.0-beta.5` over USB, the engine running and then the ignition on, MacStream's scripts sent only tester present (`3E 00`) and service `0x22` reads. Thirty-eight addresses answered. Toyota part-number prefixes in `0xF18C` and `0xF181` identify most of them.
+
+| Address | Part prefix | Module |
+| --- | --- | --- |
+| `0x700` | 89661 | Engine ECU. It answers enhanced `0x22` reads here. `0x7E0` and `0x7E1` returned nothing to 249 sample reads. |
+| `0x701`, `0x741` | 8953x | 4WD and transfer candidates |
+| `0x7A1` | 8965x | Electric power steering |
+| `0x7B0` | 89541 | ABS and VSC |
+| `0x7C0` | 83800 | Combination meter. 67 of 103 catalog reads timed out; retry with a longer wait. |
+| `0x7C4` | 8865x | A/C |
+| `0x780`, `0x7F1` | 89170 | Airbag. Both addresses return the same identification. |
+| `0x750` / `40` | 89221 | Main Body |
+| `0x750` / `41`, `42` | 88162 | Blind spot monitor sensors |
+| `0x750` / `4A`, `4D` | 8264x, 8273x | Power distribution candidates |
+| `0x750` / `5F` | 89111 | Central gateway |
+| `0x750` / `67` | 8934x | Clearance sonar candidate |
+| `0x750` / `6D` | 8646x | Forward camera candidate |
+| `0x750` / `7B` | 8679x | Panoramic view monitor candidate |
+| `0x750` / `0F` | 8821x | Forward radar candidate |
+| `0x750` / `B5` | 89990 | Smart key |
+| `0x750` / `C7` | 8674x | Telematics. It returns the VIN at `0xF190`. |
+
+Unconfirmed: `0x726`, `0x790`, `0x791`, `0x7B3`, `0x7D0` and gateway targets `1E`, `2A`, `2B`, `6B`, `6C`, `70`, `79`, `7A`, `7C`, `AE` and `E9`. Gateway targets `90`–`93`, `A5`, `A6`, `AB`–`AD` and `EC` answered every request with `0x7F 0x12` or `0x11`.
+
+A full catalog pass returned data for 142 of 590 Main Body IDs and 200 of 721 Engine IDs. [MacStream's signal list](cmd/macstream/tundra_signals.json) keeps the 239 that describe current state, with the captured bytes as samples. It leaves out Customize records `0x2200`–`0x23FF`, Active Test IDs and the clock records `0x0102` and `0x0109`. A reply establishes that the ID answers. Its meaning still needs one controlled physical change. The raw captures are in the tundra repository under `captures/2026-12-04-module-scan`.
 
 ## Glass and roof
 

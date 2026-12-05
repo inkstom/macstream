@@ -10,6 +10,7 @@ import "C"
 
 import (
 	_ "embed"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,7 +42,7 @@ type bodyReading struct {
 }
 
 type evidenceReading struct {
-	Name, Status, Detail string
+	Name, Status, Detail, Change string
 }
 
 type viewState struct {
@@ -55,7 +56,11 @@ type viewState struct {
 	Signals                                 []liveSignal
 	Body, Openings                          []bodyReading
 	Evidence                                []evidenceReading
-	EvidenceTime                            string
+	EvidenceTime, EvidencePreviousTime      string
+	EvidenceChanges                         int
+	SignalMap                               []evidenceReading
+	SignalMapTime, SignalMapPreviousTime    string
+	SignalMapChanges                        int
 	CustomizeReads                          map[string]string
 	MechanicalWindowClose                   *bool
 	DemoSettings                            map[string]int
@@ -69,6 +74,30 @@ var tundraCatalog string
 
 //go:embed tundra_settings.json
 var tundraSettings string
+
+//go:embed tundra_signals.json
+var tundraSignals string
+
+// signalEntry is a Data List record that answered on the owner's truck on 2026-12-04.
+type signalEntry struct {
+	ECU, ID, Name, Sample string
+	DID                   uint16 `json:"-"`
+}
+
+func loadSignalMap() []signalEntry {
+	var entries []signalEntry
+	if err := json.Unmarshal([]byte(tundraSignals), &entries); err != nil {
+		panic(err)
+	}
+	for i := range entries {
+		id, err := strconv.ParseUint(strings.TrimPrefix(entries[i].ID, "0x"), 16, 16)
+		if err != nil {
+			panic(err)
+		}
+		entries[i].DID = uint16(id)
+	}
+	return entries
+}
 
 type customizeOption struct {
 	Key         string
@@ -249,6 +278,7 @@ func runDiagnostics() {
 		settings[option.Key] = option
 		demoSettings[option.Key] = option.DemoDefault
 	}
+	signalMap := loadSignalMap()
 	ticker := time.NewTicker(950 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -338,10 +368,26 @@ func runDiagnostics() {
 				if !ok {
 					continue
 				}
-				state.Busy, state.Evidence, state.EvidenceTime = true, nil, ""
+				state.Busy = true
 				publish(state)
+				previous := state.Evidence
+				state.EvidencePreviousTime = state.EvidenceTime
 				state.Evidence = readControlEvidence(bus)
+				state.EvidenceChanges = compareEvidence(previous, state.Evidence)
 				state.EvidenceTime = time.Now().Format(time.RFC3339)
+				state.Busy = false
+			case "read-signals":
+				bus, _ := session.Bus.(*wican.Client)
+				if !state.Connected || (bus == nil && !state.Demo) {
+					continue
+				}
+				state.Busy = true
+				publish(state)
+				previous := state.SignalMap
+				state.SignalMapPreviousTime = state.SignalMapTime
+				state.SignalMap = readSignalMap(bus, signalMap, previous != nil)
+				state.SignalMapChanges = compareEvidence(previous, state.SignalMap)
+				state.SignalMapTime = time.Now().Format(time.RFC3339)
 				state.Busy = false
 			case "demo-lamp-start", "demo-lamp-stop":
 				if !state.Connected || !state.Demo {
@@ -429,7 +475,8 @@ func runDiagnostics() {
 				state.Status, state.Connected, state.Live = "Disconnected", false, false
 				state.Signals, state.Details, state.LiveError = nil, "", ""
 				state.Body, state.Openings = nil, nil
-				state.Evidence, state.EvidenceTime = nil, ""
+				state.Evidence, state.EvidenceTime, state.EvidencePreviousTime, state.EvidenceChanges = nil, "", "", 0
+				state.SignalMap, state.SignalMapTime, state.SignalMapPreviousTime, state.SignalMapChanges = nil, "", "", 0
 				state.CustomizeReads, state.DemoSettings = nil, nil
 				state.MechanicalWindowClose = nil
 				state.DemoAppliedSetting, state.ActiveTestResult = "", ""
@@ -463,26 +510,78 @@ func readControlEvidence(bus *wican.Client) []evidenceReading {
 		0xF186:                      "Active diagnostic session",
 		0x2820:                      "Interior lamps",
 		0x221B:                      "Interior lights on unlock",
+		0x11E5:                      "Rear sliding glass",
+		0x1073:                      "Headlight switch",
 	}
 	var evidence []evidenceReading
 	for _, record := range bus.MainBodyEvidence() {
 		row := evidenceReading{Name: fmt.Sprintf("%s · 0x%04X", labels[record.ID], record.ID)}
-		var code wican.MainBodyNRC
-		switch {
-		case record.Err == nil:
-			row.Status = "READ OK"
-			row.Detail = fmt.Sprintf("Data length %d · % X", len(record.Data), record.Data)
-		case errors.As(record.Err, &code):
-			row.Status = fmt.Sprintf("NRC 0x%02X", byte(code))
-			row.Detail = record.Err.Error()
-		case errors.Is(record.Err, wican.ErrMainBodySegmented):
-			row.Status, row.Detail = "SEGMENTED", "First frame received. Full record length is unknown."
-		default:
-			row.Status, row.Detail = "UNAVAILABLE", record.Err.Error()
+		row.Status, row.Detail = readStatus(record.Data, record.Err)
+		if record.Err == nil {
+			row.Detail = fmt.Sprintf("Data length %d · %s", len(record.Data), row.Detail)
 		}
 		evidence = append(evidence, row)
 	}
 	return evidence
+}
+
+func readStatus(data []byte, err error) (status, detail string) {
+	var code wican.MainBodyNRC
+	switch {
+	case err == nil:
+		return "READ OK", fmt.Sprintf("% X", data)
+	case errors.As(err, &code):
+		return fmt.Sprintf("NRC 0x%02X", byte(code)), err.Error()
+	case errors.Is(err, wican.ErrMainBodySegmented):
+		return "SEGMENTED", err.Error()
+	case errors.Is(err, diag.ErrNoReply):
+		return "NO REPLY", err.Error()
+	default:
+		return "UNAVAILABLE", err.Error()
+	}
+}
+
+// readSignalMap reads every entry in list order. Without a WiCAN client it replays the captured samples.
+func readSignalMap(bus *wican.Client, entries []signalEntry, again bool) []evidenceReading {
+	rows := make([]evidenceReading, 0, len(entries))
+	for _, entry := range entries {
+		var data []byte
+		var err error
+		if bus != nil {
+			data, err = bus.ReadDataID(wican.SignalECU(entry.ECU), entry.DID)
+		} else if data, err = hex.DecodeString(entry.Sample); again && entry.DID == 0x1026 && entry.ECU == "Main Body" {
+			data = []byte{1} // Demo: the driver's door opens before the second read.
+		}
+		row := evidenceReading{Name: fmt.Sprintf("%s · %s · %s", entry.ECU, entry.ID, entry.Name)}
+		row.Status, row.Detail = readStatus(data, err)
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func compareEvidence(previous, current []evidenceReading) int {
+	byName := make(map[string]evidenceReading, len(previous))
+	for _, row := range previous {
+		byName[row.Name] = row
+	}
+	changes := 0
+	for i := range current {
+		row := &current[i]
+		old, ok := byName[row.Name]
+		if !ok {
+			continue
+		}
+		switch {
+		case old.Status != row.Status:
+			row.Change = "Reply changed · " + old.Status + " → " + row.Status
+		case row.Status == "READ OK" && old.Detail != row.Detail:
+			row.Change = "Data changed · previous " + old.Detail
+		default:
+			continue
+		}
+		changes++
+	}
+	return changes
 }
 
 func probeOpenings(bus *wican.Client) []bodyReading {
