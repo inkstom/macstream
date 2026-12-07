@@ -243,6 +243,8 @@ static NSArray<NSDictionary *> *Pages(void) {
           @"summary": @"Read-only Main Body comparisons with a copyable report.", @"keywords": @"evidence compare report verify"},
         @{@"title": @"Catalog", @"symbol": @"books.vertical", @"tab": @3, @"section": @3,
           @"summary": @"Every known Tundra operation with its investigation status.", @"keywords": @"operations systems priorities catalog"},
+        @{@"title": @"Modules", @"symbol": @"cpu", @"tab": @3, @"section": @6,
+          @"summary": @"Techstream's ECU menu for each 2023 Tundra profile, with every Data List and its readings.", @"keywords": @"ECU module picker Techstream All Data groups Diagnosis readings field profile HEV"},
     ];
 }
 
@@ -402,6 +404,13 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSArray<NSDictionary *> *pages;
 @property NSInteger tab;
 @property NSInteger tundraSection;
+@property NSDictionary<NSNumber *, NSDictionary *> *modulesByCategory;
+@property NSArray<NSDictionary *> *moduleProfiles, *moduleRows, *readingRows;
+@property NSNumber *moduleCategory;
+@property NSPopUpButton *moduleProfile, *moduleGroup;
+@property NSTableView *moduleTable, *readingTable;
+@property NSSearchField *readingFilter;
+@property NSTextField *moduleInfo, *readingCount;
 @property NSInteger pageRow;
 @property NSInteger returnRow;
 @property NSTableView *sidebar;
@@ -724,10 +733,14 @@ static Dashboard *dashboard;
         if (String(session[@"Name"]).length) title = [NSString stringWithFormat:@"%@ · %@", session[@"Name"], title];
         return @{@"title": title, @"subtitle": [NSString stringWithFormat:@"%@ · %@", DisplayTime(String(session[@"Time"])), String(session[@"Summary"])]};
     }
+    if (tableView == self.moduleTable) return self.moduleRows[row];
+    if (tableView == self.readingTable) return self.readingRows[row];
     return tableView == self.sidebar ? self.pages[row] : @{@"title": String(self.settingsEntries[row][@"title"])};
 }
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView {
     if (tableView == self.sessionsTable) return self.sessions.count;
+    if (tableView == self.moduleTable) return self.moduleRows.count;
+    if (tableView == self.readingTable) return self.readingRows.count;
     return tableView == self.sidebar ? self.pages.count : self.settingsEntries.count;
 }
 // Saved Data compares at most two sessions: a third pick replaces all but the most recent one.
@@ -789,6 +802,14 @@ static Dashboard *dashboard;
         [self updateTundraSettings];
         return;
     }
+    if (notification.object == self.moduleTable) {
+        NSInteger selected = self.moduleTable.selectedRow;
+        if (selected < 0 || [self.moduleRows[selected][@"category"] isEqual:self.moduleCategory]) return;
+        self.moduleCategory = self.moduleRows[selected][@"category"];
+        [self showModuleGroups];
+        return;
+    }
+    if (notification.object == self.readingTable) return;
     NSInteger row = self.sidebar.selectedRow;
     if (row >= 0 && row != self.pageRow) [self showPage:row];
 }
@@ -2325,6 +2346,190 @@ static Dashboard *dashboard;
     SetDocument(self.catalogScroll, rows);
 }
 
+#pragma mark Modules
+
+// Groups and members carry their profiles only when they apply to some of the three Tundra profiles.
+static BOOL InProfile(id profiles, NSNumber *profile) {
+    return ![profiles isKindOfClass:NSArray.class] || [profiles containsObject:profile];
+}
+
+- (NSTableView *)moduleListTable:(NSString *)label {
+    NSTableView *table = [NSTableView new];
+    table.style = NSTableViewStyleSourceList;
+    table.headerView = nil;
+    table.backgroundColor = NSColor.clearColor;
+    table.rowHeight = 36;
+    table.columnAutoresizingStyle = NSTableViewFirstColumnOnlyAutoresizingStyle;
+    [table addTableColumn:[[NSTableColumn alloc] initWithIdentifier:label]];
+    table.dataSource = self;
+    table.delegate = self;
+    table.accessibilityLabel = label;
+    return table;
+}
+
+- (NSView *)tundraModules {
+    [self loadReferenceData];
+    if (!self.modulesByCategory) {
+        char *json = macstream_modules();
+        NSDictionary *catalog = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:json length:strlen(json) freeWhenDone:YES]
+                                                                options:0 error:NULL];
+        NSMutableDictionary *modules = [NSMutableDictionary new];
+        for (NSDictionary *module in Items(catalog[@"modules"])) modules[module[@"category"]] = module;
+        self.modulesByCategory = modules;
+        self.moduleProfiles = Items(catalog[@"profiles"]);
+    }
+    self.moduleProfile = [NSPopUpButton new];
+    self.moduleProfile.accessibilityLabel = @"Techstream vehicle profile";
+    // The owner's truck answered with a forward radar and no hybrid module on 2026-12-04, which is the RADAR CRUISE profile.
+    NSString *stored = [NSUserDefaults.standardUserDefaults stringForKey:@"ModuleProfile"] ?: @"12479";
+    for (NSDictionary *profile in self.moduleProfiles) {
+        [self.moduleProfile addItemWithTitle:[NSString stringWithFormat:@"%@ · %@", profile[@"name"], profile[@"id"]]];
+        self.moduleProfile.lastItem.representedObject = profile;
+        if ([[profile[@"id"] stringValue] isEqualToString:stored]) [self.moduleProfile selectItem:self.moduleProfile.lastItem];
+    }
+    self.moduleProfile.target = self;
+    self.moduleProfile.action = @selector(showModules);
+    self.moduleGroup = [NSPopUpButton new];
+    self.moduleGroup.accessibilityLabel = @"Data List";
+    self.moduleGroup.target = self;
+    self.moduleGroup.action = @selector(showReadings);
+    self.readingFilter = [NSSearchField new];
+    self.readingFilter.placeholderString = @"Filter readings";
+    self.readingFilter.accessibilityLabel = @"Filter readings";
+    self.readingFilter.target = self;
+    self.readingFilter.action = @selector(showReadings);
+    [self.readingFilter.widthAnchor constraintEqualToConstant:210].active = YES;
+    self.readingCount = Label(@"", 12, NSFontWeightMedium, NSColor.secondaryLabelColor);
+    self.moduleInfo = Note(@"");
+
+    self.moduleTable = [self moduleListTable:@"Modules"];
+    self.moduleTable.allowsEmptySelection = NO;
+    self.moduleTable.floatsGroupRows = NO;
+    self.readingTable = [self moduleListTable:@"Readings"];
+    self.readingTable.target = self;
+    self.readingTable.doubleAction = @selector(openReading:);
+    NSScrollView *modules = [NSScrollView new], *readings = [NSScrollView new];
+    modules.documentView = self.moduleTable;
+    readings.documentView = self.readingTable;
+    modules.drawsBackground = readings.drawsBackground = NO;
+    modules.hasVerticalScroller = readings.hasVerticalScroller = YES;
+    NSView *moduleCard = Card(modules), *readingCard = Card(readings);
+    [moduleCard.widthAnchor constraintEqualToConstant:290].active = YES;
+    NSStackView *split = Stack(NSUserInterfaceLayoutOrientationHorizontal, 14, @[moduleCard, readingCard]);
+    split.alignment = NSLayoutAttributeTop;
+    [moduleCard.heightAnchor constraintEqualToAnchor:split.heightAnchor].active = YES;
+    [readingCard.heightAnchor constraintEqualToAnchor:split.heightAnchor].active = YES;
+    [split setHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+    [split setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationVertical];
+
+    NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
+    FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
+        self.moduleProfile, self.moduleGroup, Spacer(), self.readingCount, self.readingFilter
+    ]));
+    FullWidth(body, self.moduleInfo);
+    FullWidth(body, split);
+    NSView *view = [NSView new];
+    Fill(view, body, 0, 0);
+    [self showModules];
+    return view;
+}
+
+// Lists the selected profile's ECU menu under its Powertrain, Chassis and Body headings, keeping the selected module.
+- (void)showModules {
+    NSDictionary *profile = self.moduleProfile.selectedItem.representedObject;
+    [NSUserDefaults.standardUserDefaults setObject:[profile[@"id"] stringValue] forKey:@"ModuleProfile"];
+    NSMutableArray *rows = [NSMutableArray new];
+    NSString *area = nil;
+    NSInteger selected = -1;
+    for (NSNumber *category in Items(profile[@"modules"])) {
+        NSDictionary *module = self.modulesByCategory[category];
+        if (![module[@"area"] isEqual:area]) [rows addObject:@{@"group": (area = String(module[@"area"]))}];
+        NSUInteger lists = 1;
+        for (NSDictionary *group in Items(module[@"groups"])) lists += InProfile(group[@"profiles"], profile[@"id"]);
+        if ([category isEqual:self.moduleCategory] || (selected < 0 && !self.moduleCategory)) selected = rows.count;
+        [rows addObject:@{@"title": String(module[@"name"]), @"category": category,
+                          @"subtitle": [NSString stringWithFormat:@"%lu field rows · %lu %@", (unsigned long)Items(module[@"fields"]).count,
+                                        (unsigned long)lists, lists == 1 ? @"list" : @"lists"]}];
+    }
+    if (selected < 0) selected = 1;  // the module isn't in this profile's menu: take the first one under the first heading
+    self.moduleRows = rows;
+    self.moduleCategory = rows[selected][@"category"];
+    [self.moduleTable reloadData];
+    [self.moduleTable selectRowIndexes:[NSIndexSet indexSetWithIndex:selected] byExtendingSelection:NO];
+    // Scrolling before the table is on screen leaves it a few points down, under its first heading.
+    if (self.moduleTable.window) {
+        [self.moduleTable scrollRowToVisible:selected];
+        [self.moduleTable scrollRowToVisible:selected - 1];  // the heading or module above, so the first module keeps its heading
+    }
+    [self showModuleGroups];
+}
+
+// Offers All Data and the module's packaged lists for this profile, keeping the list name when the new module has it.
+- (void)showModuleGroups {
+    NSDictionary *module = self.modulesByCategory[self.moduleCategory];
+    NSNumber *profile = self.moduleProfile.selectedItem.representedObject[@"id"];
+    NSString *previous = self.moduleGroup.titleOfSelectedItem;
+    [self.moduleGroup removeAllItems];
+    [self.moduleGroup addItemWithTitle:@"All Data"];
+    for (NSDictionary *group in Items(module[@"groups"])) {
+        if (!InProfile(group[@"profiles"], profile) || [self.moduleGroup itemWithTitle:String(group[@"name"])]) continue;
+        [self.moduleGroup addItemWithTitle:String(group[@"name"])];
+        self.moduleGroup.lastItem.representedObject = group;
+    }
+    if (previous && [self.moduleGroup itemWithTitle:previous]) [self.moduleGroup selectItemWithTitle:previous];
+    self.moduleInfo.stringValue = [NSString stringWithFormat:@"%@ · category %@ · %@. %@", module[@"area"], module[@"category"],
+                                   module[@"file"], String(module[@"description"])];
+    [self showReadings];
+}
+
+// All Data lists the module's catalog fields in order, minus Techstream's All Data exclusions; a named list keeps
+// its packaged positions, including two readings at one position.
+- (void)showReadings {
+    NSDictionary *module = self.modulesByCategory[self.moduleCategory];
+    NSArray *fields = Items(module[@"fields"]);
+    NSDictionary *group = self.moduleGroup.selectedItem.representedObject;
+    NSNumber *profile = self.moduleProfile.selectedItem.representedObject[@"id"];
+    NSString *query = Trimmed(self.readingFilter.stringValue);
+    NSMutableArray *rows = [NSMutableArray new];
+    __block NSUInteger total = 0;
+    void (^add)(NSInteger, NSDictionary *) = ^(NSInteger position, NSDictionary *field) {
+        total++;
+        NSString *did = String(field[@"did"]);
+        NSMutableArray *facts = [NSMutableArray new];
+        for (NSString *fact in @[did, String(field[@"unit"]), String(field[@"states"])]) if (fact.length) [facts addObject:fact];
+        NSString *record = did.length ? RecordKey(String(module[@"name"]), did) : nil;
+        NSDictionary *signal = record ? self.signalsByKey[record] : nil;
+        if (signal) [facts addObject:[@"Answered on this truck · " stringByAppendingString:String(signal[@"status"])]];
+        NSString *title = [NSString stringWithFormat:@"%ld  %@", (long)position, String(field[@"label"])];
+        NSString *subtitle = facts.count ? [facts componentsJoinedByString:@" · "] : @"No data identifier in the catalog";
+        if (!Matches([NSString stringWithFormat:@"%@ %@", title, subtitle], query)) return;
+        [rows addObject:signal ? @{@"title": title, @"subtitle": subtitle, @"record": record} : @{@"title": title, @"subtitle": subtitle}];
+    };
+    if (group) {
+        for (NSDictionary *member in Items(group[@"members"])) {
+            NSInteger index = [member[@"f"] integerValue];
+            if (InProfile(member[@"p"], profile) && index < (NSInteger)fields.count) add([member[@"n"] integerValue], fields[index]);
+        }
+    } else {
+        NSInteger position = 0;
+        for (NSDictionary *field in fields) if (![field[@"allData"] isEqual:@NO]) add(++position, field);
+    }
+    self.readingRows = rows;
+    [self.readingTable reloadData];
+    [self.readingTable scrollRowToVisible:0];
+    self.readingCount.stringValue = query.length ? [NSString stringWithFormat:@"%lu of %lu", (unsigned long)rows.count, (unsigned long)total]
+                                                 : [NSString stringWithFormat:@"%lu %@", (unsigned long)total, total == 1 ? @"reading" : @"readings"];
+}
+
+// Double-clicking a reading this truck has answered opens its Signal Map record.
+- (void)openReading:(id)sender {
+    NSInteger row = self.readingTable.clickedRow;
+    NSString *record = row >= 0 ? self.readingRows[row][@"record"] : nil;
+    if (!record) return;
+    [self openDestination:@{@"row": @([self rowForTitle:@"Signal Map"]),
+                            @"filter": [record stringByReplacingOccurrencesOfString:@"|" withString:@" "], @"record": record}];
+}
+
 - (void)controlTextDidChange:(NSNotification *)notification {
     if (notification.object == self.catalogSearch) [self filterTundraCatalog];
 }
@@ -2349,7 +2554,7 @@ static Dashboard *dashboard;
     ]);
     self.tundraSession = Label(@"", 11, NSFontWeightSemibold, NSColor.secondaryLabelColor);
     NSView *content = [NSView new];
-    self.tundraSections = @[[self tundraDataList], [self tundraActiveTests], [self tundraCustomize], [self tundraCatalog], [self tundraEvidence], [self tundraSignalMap]];
+    self.tundraSections = @[[self tundraDataList], [self tundraActiveTests], [self tundraCustomize], [self tundraCatalog], [self tundraEvidence], [self tundraSignalMap], [self tundraModules]];
     for (NSView *section in self.tundraSections) Fill(content, section, 0, 0);
     NSStackView *workspace = Stack(NSUserInterfaceLayoutOrientationVertical, 14, @[]);
     FullWidth(workspace, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[heading, Spacer(), self.tundraSession]));
