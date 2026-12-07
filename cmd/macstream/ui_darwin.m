@@ -2550,7 +2550,7 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
 
 // Matches liveModules and searchModules in modules_darwin.go: the modules MacStream can read or look for on the truck.
 static BOOL ModuleReadable(NSDictionary *module) {
-    return [@[@"Main Body", @"Engine", @"Tire Pressure Monitor"] containsObject:String(module[@"name"])];
+    return [@[@"Main Body", @"Engine", @"Air Conditioner", @"Tire Pressure Monitor"] containsObject:String(module[@"name"])];
 }
 
 - (NSUInteger)listedIdentifiers {
@@ -2590,7 +2590,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     } else if (thisModule && String(read[@"Error"]).length) {
         hint = String(read[@"Error"]);
     } else if (!readable) {
-        hint = @"MacStream can read Main Body, Engine and Tire Pressure Monitor.";
+        hint = @"MacStream can read Main Body, Engine, Air Conditioner and Tire Pressure Monitor.";
     } else if (!connected) {
         hint = @"Connect a WiCAN Pro v6 with the truck awake to read these values, or use Try Demo.";
     } else if (thisModule) {

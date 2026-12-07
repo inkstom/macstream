@@ -47,8 +47,10 @@ type moduleReading struct {
 	Value, Status string
 }
 
-// liveModules names the modules with a read transport confirmed on the owner's truck.
-var liveModules = map[string]wican.SignalECU{"Main Body": wican.MainBodyECU, "Engine": wican.EngineECU}
+// liveModules names the modules whose address on the owner's truck is known.
+var liveModules = map[string]wican.SignalECU{
+	"Main Body": wican.MainBodyECU, "Engine": wican.EngineECU, "Air Conditioner": wican.AirConditionerECU,
+}
 
 // moduleSearch is for a module whose address on the truck is not known yet: MacStream asks each route in turn for an
 // identifier that module defines, and uses the first route whose positive reply is long enough for that record.

@@ -399,8 +399,9 @@ func (c *Client) mainBodyRequest(init string, service byte, identifier []byte, d
 type SignalECU string
 
 const (
-	MainBodyECU SignalECU = "Main Body"
-	EngineECU   SignalECU = "Engine"
+	MainBodyECU       SignalECU = "Main Body"
+	EngineECU         SignalECU = "Engine"
+	AirConditionerECU SignalECU = "Air Conditioner"
 )
 
 // Route addresses one module: an 11-bit request ID that answers at ID+8, or a target behind the body gateway, which
@@ -422,6 +423,8 @@ var signalRoutes = map[SignalECU]Route{
 	MainBodyECU: {Gateway: true, Target: 0x40},
 	// The 2023 Tundra engine ECU answers enhanced reads at 0x700, not 0x7E0.
 	EngineECU: {Request: 0x700},
+	// The December 4 scan found the A/C ECU (part 8865x) at 0x7C4, answering at 0x7CC.
+	AirConditionerECU: {Request: 0x7C4},
 }
 
 // ReadDataID reads one Data List record. Read Main Body before Engine in a pass:

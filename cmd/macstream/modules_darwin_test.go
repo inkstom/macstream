@@ -374,3 +374,43 @@ func TestReadTirePressureMonitor(t *testing.T) {
 		t.Fatalf("no answer = %+v", read)
 	}
 }
+
+// The A/C ECU answers at 0x7CC; its temperatures are signed hundredths of a degree.
+func TestReadAirConditioner(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"device_type":"wican_pro","fw_version":"6.0.0-beta.5"}`)
+			return
+		}
+		var request map[string]string
+		json.NewDecoder(r.Body).Decode(&request)
+		if !strings.Contains(request["init"], "ATSH7C4;") {
+			io.WriteString(w, `{"ok":true,"raw":"NO DATA"}`)
+			return
+		}
+		replies := map[string]string{"221001": "7CC 05 62 10 01 08 66", "221002": "7CC 05 62 10 02 FF 38"}
+		io.WriteString(w, `{"ok":true,"raw":"`+replies[request["cmd"]]+`"}`)
+	}))
+	defer server.Close()
+	bus, err := wican.Open(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := map[string]int{}
+	for i, f := range loadModules()[450].Fields {
+		if _, seen := fields[f.Label]; !seen { // later sections reuse some labels
+			fields[f.Label] = i
+		}
+	}
+	room, ambient := fields["Room Temperature Sensor"], fields["Ambient Temperature Sensor"]
+	read := readModule(bus, 450, []int{room, ambient}, nil, nil)
+	if read.Error != "" || read.Done != 2 || len(read.Rows) != 2 {
+		t.Fatalf("read = %+v", read)
+	}
+	if r := read.Rows[0]; r.Field != room || r.Value != "21.50 ℃" {
+		t.Errorf("room = %+v", r)
+	}
+	if r := read.Rows[1]; r.Field != ambient || r.Value != "-2.00 ℃" {
+		t.Errorf("ambient = %+v", r)
+	}
+}

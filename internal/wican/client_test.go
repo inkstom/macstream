@@ -381,12 +381,14 @@ func TestReadDataID(t *testing.T) {
 	}
 	client.ReadRouteDataID(Route{Gateway: true, Target: 0xA7}, 0x2021)
 	client.ReadRouteDataID(Route{Request: 0x7B3}, 0x2021)
+	client.ReadDataID(AirConditionerECU, 0x1001)
 	want := []string{
 		"ATSH750;ATCEA40;ATCER40;ATCRA758;ATFCSH750;ATFCSD40300000;ATFCSM1;",
 		"ATCEA;ATCER;ATFCSM0;ATCRA708;ATSH700;",
 		"ATCEA;ATCER;ATFCSM0;ATCRA708;ATSH700;",
 		"ATSH750;ATCEAA7;ATCERA7;ATCRA758;ATFCSH750;ATFCSDA7300000;ATFCSM1;",
 		"ATCEA;ATCER;ATFCSM0;ATCRA7BB;ATSH7B3;",
+		"ATCEA;ATCER;ATFCSM0;ATCRA7CC;ATSH7C4;",
 	}
 	if strings.Join(inits, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("init sequences %q, want %q", inits, want)
