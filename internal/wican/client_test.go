@@ -379,7 +379,16 @@ func TestReadDataID(t *testing.T) {
 	if _, err := client.ReadDataID("Seat", 0x1000); err == nil {
 		t.Fatal("unknown module accepted")
 	}
-	if !strings.Contains(inits[0], "ATSH750") || !strings.Contains(inits[1], "ATSH700") || !strings.Contains(inits[1], "ATFCSM0") {
-		t.Fatalf("unexpected init sequences %q", inits)
+	client.ReadRouteDataID(Route{Gateway: true, Target: 0xA7}, 0x2021)
+	client.ReadRouteDataID(Route{Request: 0x7B3}, 0x2021)
+	want := []string{
+		"ATSH750;ATCEA40;ATCER40;ATCRA758;ATFCSH750;ATFCSD40300000;ATFCSM1;",
+		"ATCEA;ATCER;ATFCSM0;ATCRA708;ATSH700;",
+		"ATCEA;ATCER;ATFCSM0;ATCRA708;ATSH700;",
+		"ATSH750;ATCEAA7;ATCERA7;ATCRA758;ATFCSH750;ATFCSDA7300000;ATFCSM1;",
+		"ATCEA;ATCER;ATFCSM0;ATCRA7BB;ATSH7B3;",
+	}
+	if strings.Join(inits, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("init sequences %q, want %q", inits, want)
 	}
 }

@@ -678,6 +678,7 @@ func runDiagnostics() {
 				state.Evidence, state.EvidenceTime, state.EvidencePreviousTime, state.EvidenceChanges = nil, "", "", 0
 				state.SignalMap, state.SignalMapTime, state.SignalMapPreviousTime, state.SignalMapChanges = nil, "", "", 0
 				state.ModuleRead = nil
+				clear(foundRoutes) // the next connection may be another truck
 				state.Voltage, state.Readiness, state.ReadinessError, state.ReadinessTime, state.ClearResults = "", nil, "", "", nil
 				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
 				state.CustomizeReads, state.DemoSettings = nil, nil

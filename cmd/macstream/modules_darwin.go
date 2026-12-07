@@ -38,6 +38,7 @@ type moduleRead struct {
 	Done, Total   int // identifiers read so far, and in this read
 	Rows          []moduleReading
 	Status, Error string `json:",omitempty"`
+	Route         string `json:",omitempty"` // where a searched module answered
 }
 
 // moduleReading is one field's value; Field indexes the module's fields in tundra_modules.json.
@@ -48,6 +49,29 @@ type moduleReading struct {
 
 // liveModules names the modules with a read transport confirmed on the owner's truck.
 var liveModules = map[string]wican.SignalECU{"Main Body": wican.MainBodyECU, "Engine": wican.EngineECU}
+
+// moduleSearch is for a module whose address on the truck is not known yet: MacStream asks each route in turn for an
+// identifier that module defines, and uses the first route whose positive reply is long enough for that record.
+type moduleSearch struct {
+	probe  uint16
+	length int
+	routes []wican.Route
+}
+
+var searchModules = map[string]moduleSearch{
+	// 0x2021 holds the five transmitter slots' wheel positions, one byte each. 0x750/A7 is the target older Toyota
+	// tire pressure receivers use; the rest are the addresses that answered the December 4 scan but are unidentified.
+	"Tire Pressure Monitor": {probe: 0x2021, length: 5, routes: []wican.Route{
+		{Gateway: true, Target: 0xA7}, {Gateway: true, Target: 0x6C}, {Gateway: true, Target: 0x2A},
+		{Gateway: true, Target: 0x1E}, {Gateway: true, Target: 0x70}, {Gateway: true, Target: 0xAE},
+		{Gateway: true, Target: 0xE9}, {Gateway: true, Target: 0x6B}, {Gateway: true, Target: 0x79},
+		{Gateway: true, Target: 0x7A}, {Gateway: true, Target: 0x7C},
+		{Request: 0x726}, {Request: 0x790}, {Request: 0x791}, {Request: 0x7B3}, {Request: 0x7D0},
+	}},
+}
+
+// foundRoutes remembers where each searched module answered. Only the main loop touches it.
+var foundRoutes = map[string]wican.Route{}
 
 var loadModules = sync.OnceValue(func() map[int]catalogModule {
 	var catalog struct{ Modules []catalogModule }
@@ -67,9 +91,31 @@ func readModule(bus *wican.Client, category int, fields []int, samples []signalE
 	module, ok := loadModules()[category]
 	read := moduleRead{Category: category, Time: time.Now().Format(time.RFC3339)}
 	ecu, live := liveModules[module.Name]
-	if !ok || !live {
+	search, searched := searchModules[module.Name]
+	if !ok || !live && !searched {
 		read.Error = "MacStream has no confirmed read path for this module yet."
 		return read
+	}
+	readID := func(id uint16) ([]byte, error) { return bus.ReadDataID(ecu, id) }
+	if searched && bus != nil {
+		route, found := foundRoutes[module.Name]
+		for i := 0; !found && i < len(search.routes); i++ {
+			route = search.routes[i]
+			read.Status = fmt.Sprintf("Looking for %s at %s (%d of %d)…", module.Name, route, i+1, len(search.routes))
+			if progress != nil {
+				progress(read)
+			}
+			data, err := bus.ReadRouteDataID(route, search.probe)
+			found = err == nil && len(data) >= search.length
+		}
+		read.Status = ""
+		if !found {
+			read.Error = fmt.Sprintf("%s did not answer identifier 0x%04X at any of the %d addresses MacStream tried.",
+				module.Name, search.probe, len(search.routes))
+			return read
+		}
+		foundRoutes[module.Name], read.Route = route, route.String()
+		readID = func(id uint16) ([]byte, error) { return bus.ReadRouteDataID(route, id) }
 	}
 	byDID := map[string][]int{}
 	var order []string
@@ -90,7 +136,7 @@ func readModule(bus *wican.Client, category int, fields []int, samples []signalE
 		switch {
 		case err != nil:
 		case bus != nil:
-			data, err = bus.ReadDataID(ecu, uint16(id))
+			data, err = readID(uint16(id))
 		default:
 			data, err = demoSample(samples, module.Name, did)
 		}

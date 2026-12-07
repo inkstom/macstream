@@ -2548,9 +2548,9 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
                                                  : [NSString stringWithFormat:@"%lu %@", (unsigned long)total, total == 1 ? @"reading" : @"readings"];
 }
 
-// Matches liveModules in modules_darwin.go: the modules with a read path confirmed on the owner's truck.
+// Matches liveModules and searchModules in modules_darwin.go: the modules MacStream can read or look for on the truck.
 static BOOL ModuleReadable(NSDictionary *module) {
-    return [@[@"Main Body", @"Engine"] containsObject:String(module[@"name"])];
+    return [@[@"Main Body", @"Engine", @"Tire Pressure Monitor"] containsObject:String(module[@"name"])];
 }
 
 - (NSUInteger)listedIdentifiers {
@@ -2579,19 +2579,22 @@ static BOOL ModuleReadable(NSDictionary *module) {
     NSUInteger count = [self listedIdentifiers];
     self.moduleReadButton.enabled = connected && readable && !busy && count > 0;
     self.moduleReadButton.title = thisModule && !busy ? @"Read Again" : @"Read";
-    NSString *raw = @"State readings use Techstream's labels. Numbers show their raw value until their scaling is mapped.";
+    NSString *raw = @"State readings use Techstream's labels. Numbers use Techstream's format where it is known and show their raw value otherwise.";
+    NSString *route = String(read[@"Route"]).length ? [NSString stringWithFormat:@" %@ answered at %@.", module[@"name"], read[@"Route"]] : @"";
     NSString *hint;
-    if (thisModule && busy) {
+    if (thisModule && busy && String(read[@"Status"]).length) {
+        hint = String(read[@"Status"]);
+    } else if (thisModule && busy) {
         hint = [NSString stringWithFormat:@"Reading %@ of %@ identifiers from %@ with service 0x22 only…",
                 read[@"Done"], read[@"Total"], module[@"name"]];
     } else if (thisModule && String(read[@"Error"]).length) {
         hint = String(read[@"Error"]);
     } else if (!readable) {
-        hint = @"MacStream can read Main Body and Engine, the modules with a read path confirmed on this truck.";
+        hint = @"MacStream can read Main Body, Engine and Tire Pressure Monitor.";
     } else if (!connected) {
         hint = @"Connect a WiCAN Pro v6 with the truck awake to read these values, or use Try Demo.";
     } else if (thisModule) {
-        hint = [NSString stringWithFormat:@"Read %@ identifiers at %@. %@%@", read[@"Total"], DisplayTime(String(read[@"Time"])), raw,
+        hint = [NSString stringWithFormat:@"Read %@ identifiers at %@.%@ %@%@", read[@"Total"], DisplayTime(String(read[@"Time"])), route, raw,
                 demo ? @" Try Demo replays the values captured on this truck; other identifiers show UNAVAILABLE." : @""];
     } else {
         hint = [NSString stringWithFormat:@"Read sends service 0x22 for the %lu %@ in this list. Filter or pick a named list to read fewer. %@",

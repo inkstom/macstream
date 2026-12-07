@@ -6,11 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strconv"
 	"strings"
 	"testing"
+
+	"macstream/internal/wican"
 )
 
 // The checks from the Techstream map's START-HERE.md, run against the embedded module catalog.
@@ -305,5 +310,67 @@ func TestCameraStatusFields(t *testing.T) {
 				t.Fatalf("%s second byte %02X = %q, want %q", c.label, b, got, want)
 			}
 		}
+	}
+}
+
+// MacStream looks for the Tire Pressure Monitor, here answering only behind the gateway at 6C, then reads it there.
+func TestReadTirePressureMonitor(t *testing.T) {
+	probes := 0
+	answer := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"device_type":"wican_pro","fw_version":"6.0.0-beta.5"}`)
+			return
+		}
+		var request map[string]string
+		json.NewDecoder(r.Body).Decode(&request)
+		at6C := answer && strings.Contains(request["init"], "ATCEA6C;")
+		switch {
+		case request["cmd"] == "222021":
+			probes++
+			if at6C { // five slots: FL, FR, RL, RR, Spare in the low three bits
+				io.WriteString(w, `{"ok":true,"raw":"758 6C 10 08 62 20 21 21 42\r758 6C 21 63 84 05"}`)
+				return
+			}
+		case request["cmd"] == "221005" && at6C:
+			io.WriteString(w, `{"ok":true,"raw":"758 6C 05 62 10 05 00 A8"}`)
+			return
+		}
+		io.WriteString(w, `{"ok":true,"raw":"NO DATA"}`)
+	}))
+	defer server.Close()
+	bus, err := wican.Open(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(foundRoutes)
+	t.Cleanup(func() { clear(foundRoutes) })
+	pressure, position := -1, -1
+	for i, f := range loadModules()[452].Fields {
+		switch f.Label {
+		case "ID 1 Tire Inflation Pressure":
+			pressure = i
+		case "ID 1 Tire Position":
+			position = i
+		}
+	}
+	read := readModule(bus, 452, []int{pressure, position}, nil, nil)
+	if read.Error != "" || read.Route != "0x750 / 6C" || probes != 3 {
+		t.Fatalf("read = %+v after %d probes", read, probes)
+	}
+	values := map[int]string{}
+	for _, r := range read.Rows {
+		values[r.Field] = r.Value
+	}
+	if values[pressure] != "239.08 kPa" || values[position] != "FL" {
+		t.Fatalf("values = %v", values)
+	}
+	if readModule(bus, 452, []int{position}, nil, nil); probes != 4 {
+		t.Fatalf("second read probed again: %d probes", probes)
+	}
+	clear(foundRoutes)
+	answer = false
+	if read := readModule(bus, 452, []int{position}, nil, nil); !strings.Contains(read.Error, "any of the 16 addresses") || read.Total != 0 {
+		t.Fatalf("no answer = %+v", read)
 	}
 }

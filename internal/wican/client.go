@@ -403,19 +403,47 @@ const (
 	EngineECU   SignalECU = "Engine"
 )
 
+// Route addresses one module: an 11-bit request ID that answers at ID+8, or a target behind the body gateway, which
+// takes requests at 0x750 and answers at 0x758 with the target in the first data byte.
+type Route struct {
+	Request uint16
+	Gateway bool
+	Target  byte
+}
+
+func (r Route) String() string {
+	if r.Gateway {
+		return fmt.Sprintf("0x750 / %02X", r.Target)
+	}
+	return fmt.Sprintf("0x%03X", r.Request)
+}
+
+var signalRoutes = map[SignalECU]Route{
+	MainBodyECU: {Gateway: true, Target: 0x40},
+	// The 2023 Tundra engine ECU answers enhanced reads at 0x700, not 0x7E0.
+	EngineECU: {Request: 0x700},
+}
+
 // ReadDataID reads one Data List record. Read Main Body before Engine in a pass:
 // the engine init returns flow control to automatic for later standard PID reads.
 func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
-	var init, rx string
-	extended := false
-	switch ecu {
-	case MainBodyECU:
-		init, rx, extended = mainBodyInit+"ATFCSH750;ATFCSD40300000;ATFCSM1;", "758", true
-	case EngineECU:
-		// The 2023 Tundra engine ECU answers enhanced reads at 0x700, not 0x7E0.
-		init, rx = "ATCEA;ATCER;ATFCSM0;ATCRA708;ATSH700;", "708"
-	default:
+	route, ok := signalRoutes[ecu]
+	if !ok {
 		return nil, errors.New("unknown signal module")
+	}
+	return c.ReadRouteDataID(route, id)
+}
+
+// ReadRouteDataID reads one record with service 0x22 from the module at route.
+func (c *Client) ReadRouteDataID(route Route, id uint16) ([]byte, error) {
+	var init, rx string
+	if route.Gateway {
+		// Extended-address flow control must include the target address.
+		init = fmt.Sprintf("ATSH750;ATCEA%02[1]X;ATCER%02[1]X;ATCRA758;ATFCSH750;ATFCSD%02[1]X300000;ATFCSM1;", route.Target)
+		rx = "758"
+	} else {
+		init = fmt.Sprintf("ATCEA;ATCER;ATFCSM0;ATCRA%03[1]X;ATSH%03[2]X;", route.Request+8, route.Request)
+		rx = fmt.Sprintf("%03X", route.Request+8)
 	}
 	request := fmt.Appendf(nil, `{"cmd":"22%04X","init":%q,"type":"specific"}`, id, init)
 	var reply struct{ Raw string }
@@ -426,7 +454,7 @@ func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := isoTPPayload(reply.Raw, rx, extended)
+	data, err := isoTPPayload(reply.Raw, rx, route.Gateway)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +462,7 @@ func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
 		return nil, MainBodyNRC(data[2])
 	}
 	if len(data) < 3 || data[0] != 0x62 || data[1] != byte(id>>8) || data[2] != byte(id) {
-		return nil, fmt.Errorf("unexpected reply for %s 0x%04X", ecu, id)
+		return nil, fmt.Errorf("unexpected reply from %s for 0x%04X", route, id)
 	}
 	return data[3:], nil
 }
