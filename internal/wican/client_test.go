@@ -394,3 +394,53 @@ func TestReadDataID(t *testing.T) {
 		t.Fatalf("init sequences %q, want %q", inits, want)
 	}
 }
+
+// An Active Test is extended session, 0x2F short-term adjustment, tester present, return control, default session.
+// A refused control command still hands control back and leaves the extended session.
+func TestActiveTest(t *testing.T) {
+	var cmds []string
+	refuse := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"device_type":"wican_pro","fw_version":"6.0.0-beta.5"}`)
+			return
+		}
+		var request map[string]string
+		json.NewDecoder(r.Body).Decode(&request)
+		cmds = append(cmds, request["cmd"])
+		replies := map[string]string{
+			"1003": "758 40 06 50 03 00 32 01 F4", "1001": "758 40 06 50 01 00 32 01 F4", "3E00": "758 40 02 7E 00",
+			"2F28200301": "758 40 05 6F 28 20 03 01", "2F282000": "758 40 05 6F 28 20 00 00",
+		}
+		if refuse && request["cmd"] == "2F28200301" {
+			replies["2F28200301"] = "758 40 03 7F 2F 33"
+		}
+		io.WriteString(w, `{"ok":true,"raw":"`+replies[request["cmd"]]+`"}`)
+	}))
+	defer server.Close()
+	client, err := Open(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := Route{Gateway: true, Target: 0x40}
+	if err := client.StartActiveTest(body, 0x2820, []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.TesterPresent(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.StopActiveTest(body, 0x2820); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(cmds, " "); got != "1003 2F28200301 3E00 2F282000 1001" {
+		t.Fatalf("commands %s", got)
+	}
+	cmds, refuse = nil, true
+	var code MainBodyNRC
+	if err := client.StartActiveTest(body, 0x2820, []byte{1}); !errors.As(err, &code) || code != 0x33 {
+		t.Fatalf("refused test: %v", err)
+	}
+	if got := strings.Join(cmds, " "); got != "1003 2F28200301 2F282000 1001" {
+		t.Fatalf("refused test commands %s", got)
+	}
+}

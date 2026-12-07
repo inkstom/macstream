@@ -414,3 +414,40 @@ func TestReadAirConditioner(t *testing.T) {
 		t.Errorf("ambient = %+v", r)
 	}
 }
+
+// The camera control module is looked for at the panoramic view candidate first and decodes its support flags there.
+func TestReadCameraModule(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"device_type":"wican_pro","fw_version":"6.0.0-beta.5"}`)
+			return
+		}
+		var request map[string]string
+		json.NewDecoder(r.Body).Decode(&request)
+		if request["cmd"] == "222290" && strings.Contains(request["init"], "ATCEA7B;") {
+			io.WriteString(w, `{"ok":true,"raw":"758 7B 05 62 22 90 00 80"}`)
+			return
+		}
+		io.WriteString(w, `{"ok":true,"raw":"NO DATA"}`)
+	}))
+	defer server.Close()
+	bus, err := wican.Open(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(foundRoutes)
+	t.Cleanup(func() { clear(foundRoutes) })
+	var pvm, mtm int
+	for i, f := range loadModules()[470].Fields {
+		switch f.Label {
+		case "Support Information (Camera System Variation - PVM)":
+			pvm = i
+		case "Support Information (Camera System Variation - MTM)":
+			mtm = i
+		}
+	}
+	read := readModule(bus, 470, []int{pvm, mtm}, nil, nil)
+	if read.Route != "0x750 / 7B" || len(read.Rows) != 2 || read.Rows[0].Value != "Support" || read.Rows[1].Value != "Not Support" {
+		t.Fatalf("read = %+v", read)
+	}
+}

@@ -502,6 +502,11 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSButton *settingRead;
 @property NSButton *settingApply;
 @property NSButton *demoLampTest;
+@property NSPopUpButton *truckTest;
+@property NSButton *truckTestRun;
+@property NSStackView *truckTestState;
+@property NSTextField *truckTestStatus;
+@property NSArray *activeTests;
 @property NSStackView *lampState;
 @property NSTextField *demoLampResult;
 @property NSSlider *demoBlower;
@@ -1344,6 +1349,14 @@ static Dashboard *dashboard;
     self.renderedSignalMap = nil;
     [self updateTundraPage];
 }
+- (void)runTruckTest:(id)sender {
+    if ([Fields(self.state[@"ActiveTest"])[@"Running"] boolValue]) {
+        macstream_action("active-test-stop", "", "", "", "");
+        return;
+    }
+    NSString *index = [self.truckTest.selectedItem.representedObject stringValue];
+    if (index) macstream_action("active-test-start", "", "", "", (char *)index.UTF8String);
+}
 - (void)demoLampTest:(id)sender {
     [self send:[self.state[@"DemoLampRunning"] boolValue] ? @"demo-lamp-stop" : @"demo-lamp-start"];
 }
@@ -1830,6 +1843,28 @@ static Dashboard *dashboard;
 }
 
 - (NSView *)tundraActiveTests {
+    if (!self.activeTests) {
+        char *json = macstream_active_tests();
+        self.activeTests = Items([NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:json length:strlen(json) freeWhenDone:YES]
+                                                                 options:0 error:NULL]);
+    }
+    self.truckTest = [NSPopUpButton new];
+    self.truckTest.accessibilityLabel = @"Active Test";
+    for (NSUInteger i = 0; i < self.activeTests.count; i++) {
+        NSDictionary *test = self.activeTests[i];
+        [self.truckTest addItemWithTitle:[NSString stringWithFormat:@"%@ — %@", test[@"Module"], test[@"Label"]]];
+        self.truckTest.lastItem.representedObject = @(i);
+    }
+    self.truckTestRun = [NSButton buttonWithTitle:@"Run for 15 s" target:self action:@selector(runTruckTest:)];
+    self.truckTestState = Stack(NSUserInterfaceLayoutOrientationHorizontal, 4, @[]);
+    self.truckTestStatus = Note(@"");
+    NSStackView *truck = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
+    FullWidth(truck, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
+        Label(@"Truck tests", 16, NSFontWeightSemibold, NSColor.labelColor), Spacer(), self.truckTestState
+    ]));
+    FullWidth(truck, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[self.truckTest, self.truckTestRun]));
+    FullWidth(truck, self.truckTestStatus);
+
     self.lampState = Stack(NSUserInterfaceLayoutOrientationHorizontal, 4, @[]);
     self.demoLampResult = Note(@"");
     self.demoLampTest = [NSButton buttonWithTitle:@"Run Lamp Test" target:self action:@selector(demoLampTest:)];
@@ -1854,6 +1889,7 @@ static Dashboard *dashboard;
     FullWidth(blower, self.blowerHint);
 
     NSStackView *cards = Stack(NSUserInterfaceLayoutOrientationVertical, 12, @[]);
+    FullWidth(cards, Card(truck));
     FullWidth(cards, Card(lamp));
     FullWidth(cards, Card(blower));
     return AtTop(cards);
@@ -2550,7 +2586,8 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
 
 // Matches liveModules and searchModules in modules_darwin.go: the modules MacStream can read or look for on the truck.
 static BOOL ModuleReadable(NSDictionary *module) {
-    return [@[@"Main Body", @"Engine", @"Air Conditioner", @"Tire Pressure Monitor"] containsObject:String(module[@"name"])];
+    return [@[@"Main Body", @"Engine", @"Air Conditioner", @"Tire Pressure Monitor",
+              @"Circumference Monitoring Camera Control Module"] containsObject:String(module[@"name"])];
 }
 
 - (NSUInteger)listedIdentifiers {
@@ -2590,7 +2627,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     } else if (thisModule && String(read[@"Error"]).length) {
         hint = String(read[@"Error"]);
     } else if (!readable) {
-        hint = @"MacStream can read Main Body, Engine, Air Conditioner and Tire Pressure Monitor.";
+        hint = @"MacStream can read Main Body, Engine, Air Conditioner, Tire Pressure Monitor and the camera control module.";
     } else if (!connected) {
         hint = @"Connect a WiCAN Pro v6 with the truck awake to read these values, or use Try Demo.";
     } else if (thisModule) {
@@ -2652,6 +2689,36 @@ static BOOL ModuleReadable(NSDictionary *module) {
     [self tundraSectionChanged:nil];
 }
 
+- (void)updateTruckTest:(BOOL)connected busy:(BOOL)busy {
+    if (!self.truckTest) return;
+    NSDictionary *run = Fields(self.state[@"ActiveTest"]);
+    BOOL testing = [run[@"Running"] boolValue];
+    NSInteger index = run.count ? [run[@"Test"] integerValue] : -1;
+    NSDictionary *test = index >= 0 && index < (NSInteger)self.activeTests.count ? self.activeTests[index] : nil;
+    self.truckTest.enabled = connected && !testing && !busy;
+    self.truckTestRun.enabled = connected && (testing || !busy);
+    self.truckTestRun.title = testing ? @"Stop" : @"Run for 15 s";
+    if (testing && index != [self.truckTest.selectedItem.representedObject integerValue]) [self.truckTest selectItemAtIndex:index];
+    NSString *readback = String(run[@"Readback"]);
+    ShowChip(self.truckTestState, testing ? @"ON" : readback.length && !String(run[@"Error"]).length ? readback : run.count ? @"NOT RUN" : @"READY");
+    NSString *name = test ? [NSString stringWithFormat:@"%@ %@", test[@"Module"], test[@"Label"]] : @"";
+    if (!connected) {
+        self.truckTestStatus.stringValue = @"Connect a WiCAN Pro v6 with the truck stopped and the ignition on. Try Demo simulates the tests below.";
+    } else if (busy && !testing) {
+        self.truckTestStatus.stringValue = @"Waiting for diagnostics…";
+    } else if (testing) {
+        self.truckTestStatus.stringValue = [NSString stringWithFormat:@"%@ is under MacStream's control and reads %@. It returns to the truck at %@, or press Stop.",
+                                            name, readback, DisplayTime(String(run[@"Ends"]))];
+    } else if (String(run[@"Error"]).length) {
+        self.truckTestStatus.stringValue = [NSString stringWithFormat:@"%@%@", run[@"Error"],
+                                            readback.length ? [NSString stringWithFormat:@" %@ reads %@.", name, readback] : @""];
+    } else if (test) {
+        self.truckTestStatus.stringValue = [NSString stringWithFormat:@"%@. %@ reads %@ now that the truck has control again.", run[@"Status"], name, readback];
+    } else {
+        self.truckTestStatus.stringValue = @"Switches one lamp or heater on for up to 15 seconds, then hands it back to the truck. MacStream checks the truck is stopped first. Tests that move, sound, unlock or drive high-voltage parts are not offered yet.";
+    }
+}
+
 - (void)updateTundraPage {
     BOOL connected = [self.state[@"Connected"] boolValue] && [self.state[@"WiCAN"] boolValue];
     BOOL demo = [self.state[@"Connected"] boolValue] && [self.state[@"Demo"] boolValue];
@@ -2671,6 +2738,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     self.demoLampResult.stringValue = !demo ? @"Use Try Demo. Live control needs vehicle validation."
         : running ? @"Simulated lamp on. Returns to normal after three seconds."
         : test.length ? @"Simulated lamp returned to normal control." : @"Runs for three seconds. You can stop it early.";
+    [self updateTruckTest:connected busy:busy];
     NSInteger level = [self.state[@"DemoBlowerLevel"] integerValue];
     if (self.demoBlower.doubleValue != level) self.demoBlower.integerValue = level;
     self.blowerLevel.stringValue = demo ? [NSString stringWithFormat:@"%ld / 31", (long)level] : @"— / 31";

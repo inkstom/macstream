@@ -427,6 +427,12 @@ var signalRoutes = map[SignalECU]Route{
 	AirConditionerECU: {Request: 0x7C4},
 }
 
+// RouteOf returns where a signal module answers.
+func RouteOf(ecu SignalECU) (Route, bool) {
+	route, ok := signalRoutes[ecu]
+	return route, ok
+}
+
 // ReadDataID reads one Data List record. Read Main Body before Engine in a pass:
 // the engine init returns flow control to automatic for later standard PID reads.
 func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
@@ -439,6 +445,44 @@ func (c *Client) ReadDataID(ecu SignalECU, id uint16) ([]byte, error) {
 
 // ReadRouteDataID reads one record with service 0x22 from the module at route.
 func (c *Client) ReadRouteDataID(route Route, id uint16) ([]byte, error) {
+	data, err := c.routeRequest(route, 0x22, byte(id>>8), byte(id))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) < 2 || data[0] != byte(id>>8) || data[1] != byte(id) {
+		return nil, fmt.Errorf("unexpected reply from %s for 0x%04X", route, id)
+	}
+	return data[2:], nil
+}
+
+// StartActiveTest enters the extended diagnostic session and takes over output id with InputOutputControlByIdentifier
+// (0x2F, short-term adjustment) at state. While it runs, call TesterPresent at least every two seconds; StopActiveTest
+// hands the output back. If MacStream stops talking, the ECU's session timeout returns control on its own.
+func (c *Client) StartActiveTest(route Route, id uint16, state []byte) error {
+	if _, err := c.routeRequest(route, 0x10, 0x03); err != nil {
+		return fmt.Errorf("could not enter the extended session: %w", err)
+	}
+	if _, err := c.routeRequest(route, append([]byte{0x2F, byte(id >> 8), byte(id), 0x03}, state...)...); err != nil {
+		return errors.Join(err, c.StopActiveTest(route, id))
+	}
+	return nil
+}
+
+// TesterPresent keeps the extended session open.
+func (c *Client) TesterPresent(route Route) error {
+	_, err := c.routeRequest(route, 0x3E, 0x00)
+	return err
+}
+
+// StopActiveTest returns output id to the ECU and the module to the default session.
+func (c *Client) StopActiveTest(route Route, id uint16) error {
+	_, controlErr := c.routeRequest(route, 0x2F, byte(id>>8), byte(id), 0x00)
+	_, sessionErr := c.routeRequest(route, 0x10, 0x01)
+	return errors.Join(controlErr, sessionErr)
+}
+
+// routeRequest sends one UDS request to route and returns its positive reply after the service byte.
+func (c *Client) routeRequest(route Route, payload ...byte) ([]byte, error) {
 	var init, rx string
 	if route.Gateway {
 		// Extended-address flow control must include the target address.
@@ -448,7 +492,7 @@ func (c *Client) ReadRouteDataID(route Route, id uint16) ([]byte, error) {
 		init = fmt.Sprintf("ATCEA;ATCER;ATFCSM0;ATCRA%03[1]X;ATSH%03[2]X;", route.Request+8, route.Request)
 		rx = fmt.Sprintf("%03X", route.Request+8)
 	}
-	request := fmt.Appendf(nil, `{"cmd":"22%04X","init":%q,"type":"specific"}`, id, init)
+	request := fmt.Appendf(nil, `{"cmd":"%X","init":%q,"type":"specific"}`, payload, init)
 	var reply struct{ Raw string }
 	err := c.call(http.MethodPost, "/api/autopid/test", request, &reply)
 	if c.Log != nil {
@@ -461,13 +505,13 @@ func (c *Client) ReadRouteDataID(route Route, id uint16) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) >= 3 && data[0] == 0x7F && data[1] == 0x22 {
+	if len(data) >= 3 && data[0] == 0x7F && data[1] == payload[0] {
 		return nil, MainBodyNRC(data[2])
 	}
-	if len(data) < 3 || data[0] != 0x62 || data[1] != byte(id>>8) || data[2] != byte(id) {
-		return nil, fmt.Errorf("unexpected reply from %s for 0x%04X", route, id)
+	if len(data) == 0 || data[0] != payload[0]+0x40 {
+		return nil, fmt.Errorf("unexpected reply from %s to service 0x%02X", route, payload[0])
 	}
-	return data[3:], nil
+	return data[1:], nil
 }
 
 // isoTPPayload reassembles the reply frames WiCAN prints with headers on.

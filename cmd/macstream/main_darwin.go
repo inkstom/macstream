@@ -51,6 +51,7 @@ type viewState struct {
 	Status, Adapter, VIN, Details, ScanTime string
 	LiveError                               string
 	ActiveTestResult                        string
+	ActiveTest                              *activeTestRun `json:",omitempty"`
 	Connected, Demo, Busy, Live, WiCAN      bool
 	DemoLampRunning                         bool
 	DemoBlowerLevel                         int
@@ -144,6 +145,12 @@ func macstream_signals() *C.char {
 //export macstream_modules
 func macstream_modules() *C.char {
 	return C.CString(tundraModules)
+}
+
+//export macstream_active_tests
+func macstream_active_tests() *C.char {
+	text, _ := json.Marshal(loadActiveTests())
+	return C.CString(string(text))
 }
 
 //export macstream_sessions
@@ -367,6 +374,20 @@ func runDiagnostics() {
 	var demo diag.Demo
 	var wicanHost string
 	var demoLampDone <-chan time.Time
+	// A truck Active Test keeps its session open every two seconds and ends at activeTestLimit.
+	var testKeepAlive, testDeadline <-chan time.Time
+	var keepAlive *time.Ticker
+	endTest := func(reason string) {
+		if state.ActiveTest == nil || !state.ActiveTest.Running {
+			return
+		}
+		keepAlive.Stop()
+		testKeepAlive, testDeadline = nil, nil
+		if bus, ok := unwrap(session.Bus).(*wican.Client); ok {
+			run := stopActiveTest(bus, *state.ActiveTest, reason)
+			state.ActiveTest = &run
+		}
+	}
 	var options []customizeOption
 	if err := json.Unmarshal([]byte(tundraSettings), &options); err != nil {
 		panic(err)
@@ -517,6 +538,22 @@ func runDiagnostics() {
 				})
 				state.ModuleRead = &read
 				state.Busy = false
+			case "active-test-start": // address: the test's index in macstream_active_tests
+				bus, _ := unwrap(session.Bus).(*wican.Client)
+				index, err := strconv.Atoi(a.address)
+				if !state.Connected || bus == nil || state.Busy || err != nil || state.ActiveTest != nil && state.ActiveTest.Running {
+					continue
+				}
+				state.Busy = true
+				publish(state)
+				run := startActiveTest(session, bus, index)
+				state.ActiveTest, state.Busy = &run, false
+				if run.Running {
+					keepAlive = time.NewTicker(2 * time.Second)
+					testKeepAlive, testDeadline = keepAlive.C, time.After(activeTestLimit)
+				}
+			case "active-test-stop":
+				endTest("Stopped")
 			case "demo-lamp-start", "demo-lamp-stop":
 				if !state.Connected || !state.Demo {
 					continue
@@ -668,6 +705,8 @@ func runDiagnostics() {
 				}
 				continue
 			case "disconnect":
+				endTest("Stopped on disconnect")
+				state.ActiveTest = nil
 				if session.Bus != nil {
 					session.Bus.Close()
 					session, signals = diag.Session{}, nil
@@ -687,6 +726,7 @@ func runDiagnostics() {
 				state.DemoLampRunning = false
 				demoLampDone = nil
 			case "quit":
+				endTest("Stopped on quit")
 				if session.Bus != nil {
 					session.Bus.Close()
 				}
@@ -694,6 +734,14 @@ func runDiagnostics() {
 				return
 			}
 			publish(state)
+		case <-testDeadline:
+			endTest(fmt.Sprintf("Stopped after %d seconds", int(activeTestLimit.Seconds())))
+			publish(state)
+		case <-testKeepAlive:
+			if err := keepActiveTest(unwrap(session.Bus).(*wican.Client), *state.ActiveTest); err != nil {
+				endTest("Stopped: the module did not answer tester present")
+				publish(state)
+			}
 		case <-demoLampDone:
 			demoLampDone = nil
 			state.DemoLampRunning, state.ActiveTestResult = false, "PASS"

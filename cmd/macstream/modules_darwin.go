@@ -70,6 +70,11 @@ var searchModules = map[string]moduleSearch{
 		{Gateway: true, Target: 0x7A}, {Gateway: true, Target: 0x7C},
 		{Request: 0x726}, {Request: 0x790}, {Request: 0x791}, {Request: 0x7B3}, {Request: 0x7D0},
 	}},
+	// 0x2290 is the camera system support record (PVM, MTM, BGM bits in its second byte). The December 4 scan saw
+	// software 8679F at gateway target 7B, the panoramic view candidate, and a forward camera candidate at 6D.
+	"Circumference Monitoring Camera Control Module": {probe: 0x2290, length: 2, routes: []wican.Route{
+		{Gateway: true, Target: 0x7B}, {Gateway: true, Target: 0x6D},
+	}},
 }
 
 // foundRoutes remembers where each searched module answered. Only the main loop touches it.
