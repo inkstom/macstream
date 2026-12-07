@@ -588,6 +588,7 @@ static Dashboard *dashboard;
     [edit.submenu addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     NSMenuItem *trash = [edit.submenu addItemWithTitle:@"Move to Trash" action:@selector(trashSessions:) keyEquivalent:@"\b"];
     trash.target = self;
+    [edit.submenu addItemWithTitle:@"Rename Session…" action:@selector(renameSession:) keyEquivalent:@""].target = self;
     [edit.submenu addItem:NSMenuItem.separatorItem];
     [edit.submenu addItemWithTitle:@"Find…" action:@selector(focusSearch:) keyEquivalent:@"f"];
     NSMenuItem *go = [NSMenuItem new];
@@ -694,6 +695,7 @@ static Dashboard *dashboard;
     if ([identifier isEqualToString:@"search"]) {
         self.searchItem = [[NSSearchToolbarItem alloc] initWithItemIdentifier:identifier];
         self.searchItem.searchField.placeholderString = @"Search pages, codes, records";
+        self.searchItem.searchField.accessibilityLabel = @"Search pages, codes and records";
         self.searchItem.searchField.target = self;
         self.searchItem.searchField.action = @selector(globalSearchChanged:);
         self.searchItem.searchField.delegate = self;
@@ -719,6 +721,7 @@ static Dashboard *dashboard;
     if (tableView == self.sessionsTable) {
         NSDictionary *session = self.sessions[row];
         NSString *title = [session[@"Demo"] boolValue] ? [String(session[@"Title"]) stringByAppendingString:@" · Demo"] : String(session[@"Title"]);
+        if (String(session[@"Name"]).length) title = [NSString stringWithFormat:@"%@ · %@", session[@"Name"], title];
         return @{@"title": title, @"subtitle": [NSString stringWithFormat:@"%@ · %@", DisplayTime(String(session[@"Time"])), String(session[@"Summary"])]};
     }
     return tableView == self.sidebar ? self.pages[row] : @{@"title": String(self.settingsEntries[row][@"title"])};
@@ -759,6 +762,9 @@ static Dashboard *dashboard;
     if (page[@"symbol"]) {
         NSImageView *icon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:page[@"symbol"] accessibilityDescription:nil]];
         [icon.widthAnchor constraintEqualToConstant:18].active = YES;
+        // The row's text names the page; the symbol's own description is noise. NSImageView answers through its cell.
+        icon.accessibilityElement = NO;
+        icon.cell.accessibilityElement = NO;
         [line insertArrangedSubview:icon atIndex:0];
         cell.imageView = icon;
     }
@@ -1359,7 +1365,8 @@ static Dashboard *dashboard;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
-    if (item.action == @selector(trashSessions:)) return [self sessionsToTrash].count > 0;
+    if (item.action == @selector(trashSessions:)) return [self chosenSessions].count > 0;
+    if (item.action == @selector(renameSession:)) return [self chosenSessions].count == 1;
     if (item.action == @selector(shareCopy:) || item.action == @selector(sharePDF:) || item.action == @selector(shareCSV:))
         return [self shareFileFor:item] != nil;
     return YES;
@@ -1466,6 +1473,7 @@ static Dashboard *dashboard;
     self.sessionsTable.delegate = self;
     self.sessionsTable.accessibilityLabel = @"Saved sessions";
     self.sessionsTable.menu = [[NSMenu alloc] initWithTitle:@"Session"];
+    [self.sessionsTable.menu addItemWithTitle:@"Rename…" action:@selector(renameSession:) keyEquivalent:@""].target = self;
     [self.sessionsTable.menu addItemWithTitle:@"Move to Trash" action:@selector(trashSessions:) keyEquivalent:@""].target = self;
     self.sessions = nil;
     self.sessionsKey = nil;
@@ -1497,7 +1505,7 @@ static Dashboard *dashboard;
 }
 
 // The right-clicked session, or the selection when the menu bar or a click inside the selection asks.
-- (NSArray<NSDictionary *> *)sessionsToTrash {
+- (NSArray<NSDictionary *> *)chosenSessions {
     NSInteger clicked = self.sessionsTable.clickedRow;
     // Only while the list has focus, so ⌘⌫ in a text field keeps deleting text.
     if (self.tab != 5 || !self.sessionsTable || (clicked < 0 && self.window.firstResponder != self.sessionsTable)) return @[];
@@ -1508,7 +1516,7 @@ static Dashboard *dashboard;
 
 // Moves sessions to the Trash rather than deleting them, so a mistake can be put back from Finder.
 - (void)trashSessions:(id)sender {
-    for (NSDictionary *session in [self sessionsToTrash]) {
+    for (NSDictionary *session in [self chosenSessions]) {
         char *path = macstream_session_path((char *)String(session[@"File"]).UTF8String);
         NSString *file = [NSString stringWithUTF8String:path];
         free(path);
@@ -1520,6 +1528,38 @@ static Dashboard *dashboard;
     }
     self.sessionsKey = nil;
     [self updateSavedPage];
+}
+
+// Names one session; the name shows before its kind in the list, the detail and reports.
+- (void)renameSession:(id)sender {
+    NSDictionary *session = [self chosenSessions].firstObject;
+    if (!session) return;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Rename Session";
+    alert.informativeText = [NSString stringWithFormat:@"%@ from %@. Leave the name empty to remove it.", String(session[@"Title"]), DisplayTime(String(session[@"Time"]))];
+    NSTextField *field = [NSTextField textFieldWithString:String(session[@"Name"])];
+    field.placeholderString = @"Before battery replacement";
+    field.accessibilityLabel = @"Session name";
+    field.frame = NSMakeRect(0, 0, 280, 24);
+    alert.accessoryView = field;
+    [alert addButtonWithTitle:@"Rename"];
+    [alert addButtonWithTitle:@"Cancel"];
+    alert.window.initialFirstResponder = field;
+    NSString *file = String(session[@"File"]);
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertFirstButtonReturn) return;
+        char *error = macstream_session_rename((char *)file.UTF8String, (char *)field.stringValue.UTF8String);
+        NSString *message = [NSString stringWithUTF8String:error];
+        free(error);
+        if (message.length) {
+            NSAlert *failed = [NSAlert new];
+            failed.messageText = @"Couldn't rename the session";
+            failed.informativeText = message;
+            [failed beginSheetModalForWindow:self.window completionHandler:nil];
+        }
+        self.sessionsKey = nil;
+        [self updateSavedPage];
+    }];
 }
 
 // Reloads the session list when a new session is saved, keeping the selection by file name.
@@ -1576,10 +1616,12 @@ static Dashboard *dashboard;
 - (void)insertSession:(NSDictionary *)session into:(NSStackView *)list {
     BOOL changedOnly = self.savedChangesOnly.enabled && self.savedChangesOnly.state == NSControlStateValueOn;
     NSStackView *header = Stack(NSUserInterfaceLayoutOrientationVertical, 4, @[]);
-    NSStackView *titleLine = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[Label(String(session[@"Title"]), 16, NSFontWeightSemibold, NSColor.labelColor)]);
+    NSString *name = String(session[@"Name"]);
+    NSStackView *titleLine = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[Label(name.length ? name : String(session[@"Title"]), 16, NSFontWeightSemibold, NSColor.labelColor)]);
     if ([session[@"Demo"] boolValue]) [titleLine addArrangedSubview:Chip(@"DEMO")];
     FullWidth(header, titleLine);
     NSMutableArray *facts = [NSMutableArray arrayWithObject:DisplayTime(String(session[@"Time"]))];
+    if (name.length) [facts insertObject:String(session[@"Title"]) atIndex:0];
     if (String(session[@"VIN"]).length) [facts addObject:[@"VIN " stringByAppendingString:String(session[@"VIN"])]];
     if (String(session[@"Adapter"]).length) [facts addObject:String(session[@"Adapter"])];
     FullWidth(header, Note([facts componentsJoinedByString:@" · "]));

@@ -20,6 +20,7 @@ type savedSession struct {
 	File         string `json:",omitempty"` // filled in when listed or loaded, never stored
 	Summary      string `json:",omitempty"` // filled in when listed
 	Kind, Title  string
+	Name         string `json:",omitempty"` // the user's own name for the session, from Rename Session…
 	VIN, Adapter string
 	Demo         bool
 	Time         string
@@ -92,6 +93,42 @@ func saveSession(s savedSession) (string, error) {
 		return name, err
 	}
 	return "", errors.New("too many sessions saved in the same second")
+}
+
+// renameSession stores a name for a saved session; an empty name removes it.
+func renameSession(file, name string) error {
+	s, err := loadSession(file)
+	if err != nil {
+		return err
+	}
+	path, err := sessionPath(file)
+	if err != nil {
+		return err
+	}
+	s.File, s.Name = "", strings.Join(strings.Fields(name), " ")
+	if runes := []rune(s.Name); len(runes) > 80 {
+		s.Name = string(runes[:80])
+	}
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	// Write beside the session and rename over it, so a failed write never leaves half a file.
+	temp, err := os.CreateTemp(filepath.Dir(path), ".rename-*")
+	if err != nil {
+		return err
+	}
+	_, err = temp.Write(data)
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = os.Rename(temp.Name(), path)
+	}
+	if err != nil {
+		os.Remove(temp.Name())
+	}
+	return err
 }
 
 // sessionPath resolves a session name from the UI; only plain file names inside sessionDir are accepted.
@@ -236,7 +273,11 @@ func compareSessions(older, newer savedSession) savedSession {
 
 func sessionReport(s savedSession) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "MacStream · %s\n", s.Title)
+	if s.Name != "" {
+		fmt.Fprintf(&b, "MacStream · %s · %s\n", s.Name, s.Title)
+	} else {
+		fmt.Fprintf(&b, "MacStream · %s\n", s.Title)
+	}
 	if s.Demo {
 		b.WriteString("Simulated data\n")
 	} else {

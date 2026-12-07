@@ -185,6 +185,16 @@ func macstream_session_path(name *C.char) *C.char {
 	return C.CString(path)
 }
 
+// macstream_session_rename names a saved session and returns an error message, or an empty string.
+//
+//export macstream_session_rename
+func macstream_session_rename(file, name *C.char) *C.char {
+	if err := renameSession(C.GoString(file), C.GoString(name)); err != nil {
+		return C.CString(err.Error())
+	}
+	return C.CString("")
+}
+
 // macstream_about describes the build and the USB driver libraries MacStream would load, for the About window.
 //
 //export macstream_about

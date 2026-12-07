@@ -51,6 +51,19 @@ func TestSessionsSaveCompareAndExport(t *testing.T) {
 		t.Fatal("compared a Signal Map read with a health check")
 	}
 
+	if err := renameSession(list[0].File, "  Before   battery swap "); err != nil {
+		t.Fatal(err)
+	}
+	if renamed := listSessions(); len(renamed) != 3 || renamed[0].Name != "Before battery swap" || renamed[0].Summary != list[0].Summary {
+		t.Fatalf("after rename = %+v", renamed)
+	}
+	if report, _ := exportSession(list[0].File, "report"); !strings.HasPrefix(report, "MacStream · Before battery swap · Health Check\n") {
+		t.Fatalf("report = %q", report)
+	}
+	if renameSession("../escape.json", "x") == nil {
+		t.Fatal("renamed a file outside the sessions folder")
+	}
+
 	csv, _ := exportSession(list[0].File, "csv")
 	if !strings.Contains(csv, "Stored powertrain codes,P0420,,Stored,Powertrain,") {
 		t.Fatalf("csv = %q", csv)
