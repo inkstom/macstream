@@ -108,3 +108,30 @@ func TestReadinessAndClearCodes(t *testing.T) {
 		t.Fatal("cleared a module that doesn't answer")
 	}
 }
+
+// Techstream 18.00.008's generic OBD catalog (CAN_CARB.ddb and PowerTrain_CARB.ddb, identical in every region) scales
+// these PIDs as raw*m/d+o truncated toward zero, then shows dec decimal places. MacStream keeps full precision, so
+// over every raw value it must agree with Techstream to within Techstream's last displayed digit.
+func TestSignalsMatchTechstream(t *testing.T) {
+	techstream := map[byte]struct{ m, d, o, dec int }{
+		0x04: {200, 51, 0, 1}, 0x05: {1, 1, -40, 0}, 0x0C: {5, 2, 0, 1}, 0x0D: {1, 1, 0, 0},
+		0x11: {200, 51, 0, 1}, 0x2F: {200, 51, 0, 1}, 0x42: {1, 100, 0, 1},
+	}
+	for _, s := range Signals {
+		ts, ok := techstream[s.PID]
+		if !ok {
+			continue
+		}
+		delete(techstream, s.PID)
+		step := math.Pow10(-ts.dec)
+		for raw := 0; raw < 1<<(8*s.Width); raw++ {
+			shown := float64(raw*ts.m/ts.d+ts.o) * step
+			if got := float64(raw)*s.Scale + s.Offset; got < shown-1e-9 || got >= shown+step+1e-9 {
+				t.Fatalf("%s raw %d = %v, Techstream shows %.*f", s.Name, raw, got, ts.dec, shown)
+			}
+		}
+	}
+	if len(techstream) != 0 {
+		t.Errorf("PIDs in Techstream's crosswalk that MacStream does not read: %v", techstream)
+	}
+}

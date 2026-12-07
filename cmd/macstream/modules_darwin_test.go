@@ -273,3 +273,37 @@ func hasSample(did string) bool {
 	}
 	return false
 }
+
+// The map's camera status table: each field is one mask in the reply's second data byte.
+func TestCameraStatusFields(t *testing.T) {
+	cases := []struct {
+		label string
+		mask  byte
+		set   string
+	}{
+		{"Support Information (Camera System Variation - PVM)", 0x80, "Support"},
+		{"Support Information (With Bed Camera)", 0x80, "Support"},
+		{"Support Information (Without Bed Camera)", 0x40, "Support"},
+		{"Rear Camera Temporarily Unavailable - Camera Image Invalid", 0x04, "Yes"},
+		{"Front Camera Temporarily Unavailable - Camera Image Invalid", 0x04, "Yes"},
+		{"Side Camera (Left) Temporarily Unavailable - Camera Image Invalid", 0x04, "Yes"},
+		{"Side Camera (Right) Temporarily Unavailable - Camera Image Invalid", 0x04, "Yes"},
+	}
+	fields := map[string]moduleField{}
+	for _, f := range loadModules()[470].Fields {
+		fields[f.Label] = f
+	}
+	for _, c := range cases {
+		f, ok := fields[c.label]
+		if !ok {
+			t.Errorf("no %s", c.label)
+			continue
+		}
+		for b := 0; b < 256; b++ {
+			want := map[bool]string{true: c.set, false: map[string]string{"Yes": "No", "Support": "Not Support"}[c.set]}[byte(b)&c.mask != 0]
+			if got := decodeField(f, []byte{0, byte(b)}); got != want {
+				t.Fatalf("%s second byte %02X = %q, want %q", c.label, b, got, want)
+			}
+		}
+	}
+}
