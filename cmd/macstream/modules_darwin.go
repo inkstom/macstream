@@ -15,10 +15,14 @@ import (
 
 // moduleField is one catalog field row from tundra_modules.json.
 type moduleField struct {
-	Label, DID string
-	Bits       []int // first and last bit in the installer's numbering: bit 0 is the top bit of the first data byte
-	Kind       int   // Techstream display kind: 1 state, 2 number, 3 hex, 4 text
-	States     [][2]any
+	Label, DID, Unit string
+	Bits             []int // first and last bit in the installer's numbering: bit 0 is the top bit of the first data byte
+	Kind             int   // Techstream display kind: 1 state, 2 number, 3 hex, 4 text, 13 number with end labels
+	States           [][2]any
+	Scale            []int64 // multiplier, divisor, offset; absent means 1, 1, 0
+	Dec              *int    // decimal places, known only for fields fitted to Techstream's own formatter output
+	Sign             int     // 0 unsigned, 1 two's complement, 3 sign and magnitude
+	Range            []int64 // kind 13: raw values at or below the first and at or above the second show the end labels
 }
 
 type catalogModule struct {
@@ -117,8 +121,8 @@ func demoSample(samples []signalEntry, module, did string) ([]byte, error) {
 
 var errNoDemoSample = fmt.Errorf("no captured sample for this identifier")
 
-// decodeField extracts a field's bits the way Techstream's playback reader does and shows its state label, text or
-// raw value. Numbers stay raw: the map has the decimal places for only a few fields, and a misplaced point would mislead.
+// decodeField extracts and formats a field the way Techstream's playback reader does: state labels, text, hex, and
+// numbers for the fields whose decimal places are known. Other numbers stay raw, since a misplaced point would mislead.
 func decodeField(f moduleField, data []byte) string {
 	if len(f.Bits) != 2 || f.Bits[1] < f.Bits[0] {
 		return "No bit range in the catalog"
@@ -144,10 +148,83 @@ func decodeField(f moduleField, data []byte) string {
 	if f.Kind == 3 {
 		return fmt.Sprintf("0x%0*X", (width+3)/4, value)
 	}
+	m, d, o := int64(1), int64(1), int64(0)
+	if len(f.Scale) == 3 {
+		m, d, o = f.Scale[0], f.Scale[1], f.Scale[2]
+	}
+	if f.Kind == 13 && len(f.Range) == 2 {
+		low, high, v := f.Range[0], f.Range[1], int64(value)
+		if f.Sign == 1 || f.Sign == 3 {
+			v, low, high = scaled(uint64(v), width, f.Sign, 1, 1, 0), scaled(uint64(low), width, f.Sign, 1, 1, 0), scaled(uint64(high), width, f.Sign, 1, 1, 0)
+		}
+		if v <= low {
+			return stateLabel(f, 0, value)
+		} else if v >= high {
+			return stateLabel(f, 1, value)
+		}
+	}
+	if (f.Kind == 2 || f.Kind == 13) && f.Dec != nil {
+		text := decimalText(scaled(value, width, f.Sign, m, d, o), *f.Dec)
+		if f.Unit != "" {
+			text += " " + f.Unit
+		}
+		return text
+	}
+	if f.Kind == 1 {
+		return stateLabel(f, scaled(value, width, f.Sign, m, d, o), value)
+	}
+	return stateLabel(f, int64(value), value)
+}
+
+func stateLabel(f moduleField, code int64, raw uint64) string {
 	for _, state := range f.States {
-		if code, ok := state[0].(float64); ok && uint64(code) == value {
+		if c, ok := state[0].(float64); ok && int64(c) == code {
 			return fmt.Sprint(state[1])
 		}
 	}
-	return fmt.Sprintf("Raw %d", value)
+	return fmt.Sprintf("Raw %d", raw)
+}
+
+// scaled applies a field's sign mode and coefficients as Techstream does, truncating the division toward zero and
+// wrapping the result to 32 bits.
+func scaled(raw uint64, width, sign int, multiplier, divisor, offset int64) int64 {
+	v := int64(raw & 0xFFFFFFFF)
+	if signBit := int64(1) << (width - 1); v&signBit != 0 {
+		switch sign {
+		case 1:
+			v = v&(signBit-1) - signBit
+		case 3:
+			v = -(v & (signBit - 1))
+		}
+	}
+	p := v * multiplier
+	if divisor != 0 && divisor != 1 {
+		q := abs(p) / abs(divisor)
+		if (p < 0) != (divisor < 0) {
+			q = -q
+		}
+		p = q
+	}
+	return int64(int32(uint32(p + offset)))
+}
+
+func abs(n int64) int64 {
+	if n < 0 {
+		return -n
+	}
+	return n
+}
+
+func decimalText(value int64, places int) string {
+	if places == 0 {
+		return strconv.FormatInt(value, 10)
+	}
+	sign, pow := "", int64(1)
+	for range places {
+		pow *= 10
+	}
+	if value < 0 {
+		sign = "-"
+	}
+	return fmt.Sprintf("%s%d.%0*d", sign, abs(value)/pow, places, abs(value)%pow)
 }

@@ -1333,7 +1333,8 @@ static Dashboard *dashboard;
 - (void)demoOrDisconnect:(id)sender {
     [self send:[self.state[@"Connected"] boolValue] ? @"disconnect" : @"demo"];
 }
-- (void)scanModules:(id)sender { [self send:@"scan"]; }
+// Sends the vehicle profile so the scan can add Toyota's code names for the 2023 Tundra.
+- (void)scanModules:(id)sender { macstream_action("scan", (char *)[self vehicleProfile].UTF8String, "", "", ""); }
 - (void)toggleLive:(id)sender { [self send:@"live"]; }
 - (void)readBody:(id)sender { [self send:@"read-body"]; }
 - (void)readOpenings:(id)sender { [self send:@"read-openings"]; }
@@ -2518,7 +2519,7 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
         NSMutableArray *labels = [NSMutableArray new];
         for (NSArray *state in Items(field[@"states"])) [labels addObject:String(state.lastObject)];
         NSMutableArray *facts = [NSMutableArray new];
-        for (NSString *fact in @[did, String(field[@"unit"]), [labels componentsJoinedByString:@" / "]]) if (fact.length) [facts addObject:fact];
+        for (NSString *fact in @[did, String(field[@"unit"]), [labels componentsJoinedByString:@" / "], String(field[@"help"])]) if (fact.length) [facts addObject:fact];
         NSString *record = did.length ? RecordKey(String(module[@"name"]), did) : nil;
         NSDictionary *signal = record ? self.signalsByKey[record] : nil;
         if (signal) [facts addObject:[@"Answered on this truck · " stringByAppendingString:String(signal[@"status"])]];

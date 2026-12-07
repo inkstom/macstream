@@ -378,6 +378,7 @@ func runDiagnostics() {
 		demoSettings[option.Key] = option.DemoDefault
 	}
 	signalMap := loadSignalMap()
+	toyotaCodes := false // the last scan was for the 2023 Tundra profile, so the rescan after clearing names codes too
 	ticker := time.NewTicker(950 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -433,7 +434,8 @@ func runDiagnostics() {
 					continue
 				}
 				state.ClearResults = nil
-				scan(session, &state)
+				toyotaCodes = a.driver == "tundra" // driver: the vehicle profile
+				scan(session, &state, toyotaCodes)
 			case "live":
 				if state.Connected && state.WiCAN && len(signals) == 0 {
 					state.Busy = true
@@ -622,7 +624,7 @@ func runDiagnostics() {
 				readVoltage(session, &state)
 				state.ClearResults = clearCodes(session, targets)
 				// Rescan so the page shows what the modules report now, not what was asked.
-				scan(session, &state)
+				scan(session, &state, toyotaCodes)
 				if r, err := session.Readiness(); err == nil {
 					state.Readiness, state.ReadinessError, state.ReadinessTime = &r, "", time.Now().Format(time.RFC3339)
 				}
@@ -866,7 +868,7 @@ func loadSignals(session diag.Session, state *viewState) []diag.Signal {
 	return signals
 }
 
-func scan(session diag.Session, state *viewState) {
+func scan(session diag.Session, state *viewState, toyotaCodes bool) {
 	state.Busy, state.Live, state.Modules, state.ScanTime = true, false, nil, ""
 	publish(*state)
 	if state.WiCAN && state.VIN == "" {
@@ -874,6 +876,9 @@ func scan(session diag.Session, state *viewState) {
 	}
 	readVoltage(session, state)
 	session.Scan(func(module diag.Module) {
+		if toyotaCodes {
+			nameToyotaCodes(&module)
+		}
 		state.Modules = append(state.Modules, module)
 		publish(*state)
 	})

@@ -17,7 +17,7 @@ type Bus interface {
 
 type Code struct {
 	Code, Status string
-	Detail       string // structural meaning from the code format, not a per-code description
+	Detail       string // structural meaning from the code format; MacStream adds Toyota's name for 2023 Tundra modules
 }
 
 type Module struct {
@@ -165,7 +165,8 @@ func result(codes []Code, err error) string {
 	return fmt.Sprintf("%d reported", len(codes))
 }
 
-func dtc(a, b byte) string {
+// DTC formats the two code bytes of a trouble code as its five-character text, such as P0420.
+func DTC(a, b byte) string {
 	return fmt.Sprintf("%c%01X%01X%02X", "PCBU"[a>>6], (a>>4)&3, a&15, b)
 }
 
@@ -186,7 +187,7 @@ func parseOBDCodes(reply []byte, mode byte, can bool, status string) ([]Code, er
 	var codes []Code
 	for i := 0; i < len(data); i += 2 {
 		if data[i] != 0 || data[i+1] != 0 {
-			code := dtc(data[i], data[i+1])
+			code := DTC(data[i], data[i+1])
 			codes = append(codes, Code{code, status, describe(code)})
 		}
 	}
@@ -205,7 +206,7 @@ func parseUDSCodes(reply []byte) ([]Code, error) {
 	var codes []Code
 	for i := 0; i < len(data); i += 4 {
 		status := data[i+3] & mask
-		code := dtc(data[i], data[i+1])
+		code := DTC(data[i], data[i+1])
 		detail := fmt.Sprintf("%s-%02X · %s", code, data[i+2], describe(code))
 		if category, ok := failureTypes[data[i+2]>>4]; ok {
 			detail += fmt.Sprintf(" · failure type 0x%02X, %s", data[i+2], category)

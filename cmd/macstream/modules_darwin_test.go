@@ -1,7 +1,15 @@
 package main
 
 import (
+	"bufio"
+	"encoding/csv"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -85,6 +93,73 @@ func TestDecodeField(t *testing.T) {
 	}
 }
 
+// The map links Customize settings to the Data List fields that hold their current choice.
+func TestCustomizeGroups(t *testing.T) {
+	var catalog struct {
+		Modules []struct {
+			Name   string
+			Fields []struct{ Label, DID string }
+			Groups []struct {
+				Name    string
+				Members []struct{ F int }
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(tundraModules), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, m := range catalog.Modules {
+		for _, g := range m.Groups {
+			for _, member := range g.Members {
+				f := m.Fields[member.F]
+				found[m.Name+"|"+g.Name+"|"+f.Label+"|"+f.DID] = true
+			}
+		}
+	}
+	for _, want := range []string{
+		"Main Body|Customize: Illuminated Entry|Interior Lights ON when Door Unlocked Function|0x221B",
+		"Main Body|Customize: Driver 1|Interior Lights Lighting Timer Setting|0x2310",
+	} {
+		if !found[want] {
+			t.Errorf("no %s", want)
+		}
+	}
+}
+
+// Help text that only restates the label is dropped; the power and lighting export supplies a number format.
+func TestFieldHelpAndFormats(t *testing.T) {
+	var catalog struct {
+		Modules []struct {
+			Fields []struct{ Label, Help string }
+		}
+	}
+	if err := json.Unmarshal([]byte(tundraModules), &catalog); err != nil {
+		t.Fatal(err)
+	}
+	helps := map[string]string{}
+	for _, m := range catalog.Modules {
+		for _, f := range m.Fields {
+			helps[f.Label] = f.Help
+		}
+	}
+	if h := helps["Interior Illumination Color Theme Setting"]; h != "This item is only used to display the customized status." {
+		t.Errorf("color theme help = %q", h)
+	}
+	if h := helps["Parking Brake SW"]; h != "" {
+		t.Errorf("parking brake help = %q, want none", h)
+	}
+	for _, f := range loadModules()[475].Fields {
+		if f.Label == "Rear Defogger Fuse Shut Off Count" {
+			if got := decodeField(f, place(200, f.Bits[0], f.Bits[1])); got != "200" {
+				t.Errorf("fuse count = %q", got)
+			}
+			return
+		}
+	}
+	t.Error("no Rear Defogger Fuse Shut Off Count in Power Distribution Box")
+}
+
 // Try Demo replays the Signal Map samples: Main Body's driver lock sample is 01, so the field reads Unlock.
 func TestReadModuleDemo(t *testing.T) {
 	fields := loadModules()[449].Fields
@@ -111,6 +186,83 @@ func TestReadModuleDemo(t *testing.T) {
 	if read := readModule(nil, 372+1, []int{0}, nil, nil); read.Error == "" || read.Total != 0 {
 		t.Fatalf("Transmission read = %+v", read)
 	}
+}
+
+// Replays the 9,656 outputs of Techstream's own formatter from the map's display checks through decodeField.
+// The map is local and ignored by git, so this runs only where it is present.
+func TestDecodeFieldMatchesTechstream(t *testing.T) {
+	const dir = "../../Techstream-18.00.008-map/"
+	fieldRows := readCSV(t, dir+"2023-tundra-display-values.csv")
+	checks := readCSV(t, dir+"macstream-tundra-display-checks.csv")
+	// tundra_modules.json keeps each module's fields in display-values order, so a row's position within its
+	// module is its index in that module's fields.
+	fields := map[string]moduleField{}
+	next := map[int]int{}
+	for _, r := range fieldRows {
+		category, _ := strconv.Atoi(r["category_key"])
+		fields[r["ecu_file"]+"|"+r["section"]+"|"+r["source_row"]] = loadModules()[category].Fields[next[category]]
+		next[category]++
+	}
+	for _, c := range checks {
+		f, ok := fields[c["ecu_file"]+"|"+c["section"]+"|"+c["field_row"]]
+		if !ok {
+			t.Fatalf("no field for %v", c)
+		}
+		if len(f.Bits) != 2 {
+			continue // the door motor glass positions have no identifier or bits in the map, so MacStream cannot read them
+		}
+		raw, _ := strconv.ParseUint(c["raw_scalar"], 10, 64)
+		got := decodeField(f, place(raw, f.Bits[0], f.Bits[1]))
+		want := strings.TrimSpace(c["native_display_text"])
+		switch {
+		case c["display_status"] == "no matching pattern": // Techstream shows -No Data-; MacStream shows the raw value
+			want = fmt.Sprintf("Raw %d", raw)
+		case c["display_status"] == "decimal" && f.Unit != "":
+			want += " " + f.Unit
+		}
+		if got != want {
+			t.Errorf("%s %s raw %d = %q, Techstream %q", c["ecu_file"], c["field_label"], raw, got, want)
+		}
+	}
+	if len(checks) != 9656 {
+		t.Fatalf("%d display checks, want 9656", len(checks))
+	}
+}
+
+// place puts raw into a reply at the field's bits, the inverse of decodeField's extraction.
+func place(raw uint64, first, last int) []byte {
+	data := make([]byte, last/8+1)
+	for bit := last; bit >= first; bit, raw = bit-1, raw>>1 {
+		if raw&1 != 0 {
+			data[bit/8] |= 0x80 >> (bit % 8)
+		}
+	}
+	return data
+}
+
+func readCSV(t *testing.T, path string) []map[string]string {
+	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the Techstream map is not in this checkout")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	records, err := csv.NewReader(bufio.NewReader(f)).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	header := records[0]
+	header[0] = strings.TrimPrefix(header[0], "\uFEFF") // the map's CSVs start with a byte order mark
+	rows := make([]map[string]string, 0, len(records)-1)
+	for _, record := range records[1:] {
+		row := map[string]string{}
+		for i, name := range header {
+			row[name] = record[i]
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 func hasSample(did string) bool {
