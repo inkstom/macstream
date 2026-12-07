@@ -64,6 +64,7 @@ type viewState struct {
 	SignalMap                               []evidenceReading
 	SignalMapTime, SignalMapPreviousTime    string
 	SignalMapChanges                        int
+	ModuleRead                              *moduleRead `json:",omitempty"`
 	CustomizeReads                          map[string]string
 	MechanicalWindowClose                   *bool
 	DemoSettings                            map[string]int
@@ -493,6 +494,27 @@ func runDiagnostics() {
 				state.Busy = false
 				record(&state, savedSession{Kind: "signal-map", Time: state.SignalMapTime, Previous: state.SignalMapPreviousTime,
 					Changes: state.SignalMapChanges, Rows: state.SignalMap})
+			case "read-module": // driver: module category; path: the listed field indexes, comma-separated
+				bus, _ := unwrap(session.Bus).(*wican.Client)
+				category, err := strconv.Atoi(a.driver)
+				if !state.Connected || (bus == nil && !state.Demo) || err != nil {
+					continue
+				}
+				var fields []int
+				for _, text := range strings.Split(a.path, ",") {
+					if index, err := strconv.Atoi(text); err == nil {
+						fields = append(fields, index)
+					}
+				}
+				state.Busy = true
+				state.ModuleRead = &moduleRead{Category: category}
+				publish(state)
+				read := readModule(bus, category, fields, signalMap, func(partial moduleRead) {
+					state.ModuleRead = &partial
+					publish(state)
+				})
+				state.ModuleRead = &read
+				state.Busy = false
 			case "demo-lamp-start", "demo-lamp-stop":
 				if !state.Connected || !state.Demo {
 					continue
@@ -653,6 +675,7 @@ func runDiagnostics() {
 				state.Body, state.Openings = nil, nil
 				state.Evidence, state.EvidenceTime, state.EvidencePreviousTime, state.EvidenceChanges = nil, "", "", 0
 				state.SignalMap, state.SignalMapTime, state.SignalMapPreviousTime, state.SignalMapChanges = nil, "", "", 0
+				state.ModuleRead = nil
 				state.Voltage, state.Readiness, state.ReadinessError, state.ReadinessTime, state.ClearResults = "", nil, "", "", nil
 				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
 				state.CustomizeReads, state.DemoSettings = nil, nil

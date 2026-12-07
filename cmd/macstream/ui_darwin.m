@@ -410,7 +410,9 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSPopUpButton *moduleProfile, *moduleGroup;
 @property NSTableView *moduleTable, *readingTable;
 @property NSSearchField *readingFilter;
-@property NSTextField *moduleInfo, *readingCount;
+@property NSTextField *moduleInfo, *readingCount, *moduleReadHint;
+@property NSButton *moduleReadButton;
+@property NSString *renderedModuleRead;
 @property NSInteger pageRow;
 @property NSInteger returnRow;
 @property NSTableView *sidebar;
@@ -2401,6 +2403,9 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
     [self.readingFilter.widthAnchor constraintEqualToConstant:210].active = YES;
     self.readingCount = Label(@"", 12, NSFontWeightMedium, NSColor.secondaryLabelColor);
     self.moduleInfo = Note(@"");
+    self.moduleReadButton = [NSButton buttonWithTitle:@"Read" target:self action:@selector(readModule:)];
+    self.moduleReadHint = Note(@"");
+    self.renderedModuleRead = nil;
 
     self.moduleTable = [self moduleListTable:@"Modules"];
     self.moduleTable.allowsEmptySelection = NO;
@@ -2424,9 +2429,10 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
 
     NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
     FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
-        self.moduleProfile, self.moduleGroup, Spacer(), self.readingCount, self.readingFilter
+        self.moduleProfile, self.moduleGroup, Spacer(), self.readingCount, self.readingFilter, self.moduleReadButton
     ]));
     FullWidth(body, self.moduleInfo);
+    FullWidth(body, self.moduleReadHint);
     FullWidth(body, split);
     NSView *view = [NSView new];
     Fill(view, body, 0, 0);
@@ -2482,43 +2488,120 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
     [self showReadings];
 }
 
-// All Data lists the module's catalog fields in order, minus Techstream's All Data exclusions; a named list keeps
-// its packaged positions, including two readings at one position.
 - (void)showReadings {
+    [self fillReadings];
+    [self.readingTable scrollRowToVisible:0];
+    [self updateModuleRead];
+}
+
+// All Data lists the module's catalog fields in order, minus Techstream's All Data exclusions; a named list keeps
+// its packaged positions, including two readings at one position. Values come from the last read of this module.
+- (void)fillReadings {
     NSDictionary *module = self.modulesByCategory[self.moduleCategory];
+    NSDictionary *read = self.state[@"ModuleRead"];
+    NSMutableDictionary *values = [NSMutableDictionary new];
+    if ([read[@"Category"] isEqual:self.moduleCategory]) {
+        for (NSDictionary *row in Items(read[@"Rows"])) {
+            values[row[@"Field"]] = [row[@"Status"] isEqual:@"READ OK"] ? String(row[@"Value"]) : String(row[@"Status"]);
+        }
+    }
     NSArray *fields = Items(module[@"fields"]);
     NSDictionary *group = self.moduleGroup.selectedItem.representedObject;
     NSNumber *profile = self.moduleProfile.selectedItem.representedObject[@"id"];
     NSString *query = Trimmed(self.readingFilter.stringValue);
     NSMutableArray *rows = [NSMutableArray new];
     __block NSUInteger total = 0;
-    void (^add)(NSInteger, NSDictionary *) = ^(NSInteger position, NSDictionary *field) {
+    void (^add)(NSInteger, NSInteger) = ^(NSInteger position, NSInteger index) {
         total++;
+        NSDictionary *field = fields[index];
         NSString *did = String(field[@"did"]);
+        NSMutableArray *labels = [NSMutableArray new];
+        for (NSArray *state in Items(field[@"states"])) [labels addObject:String(state.lastObject)];
         NSMutableArray *facts = [NSMutableArray new];
-        for (NSString *fact in @[did, String(field[@"unit"]), String(field[@"states"])]) if (fact.length) [facts addObject:fact];
+        for (NSString *fact in @[did, String(field[@"unit"]), [labels componentsJoinedByString:@" / "]]) if (fact.length) [facts addObject:fact];
         NSString *record = did.length ? RecordKey(String(module[@"name"]), did) : nil;
         NSDictionary *signal = record ? self.signalsByKey[record] : nil;
         if (signal) [facts addObject:[@"Answered on this truck · " stringByAppendingString:String(signal[@"status"])]];
         NSString *title = [NSString stringWithFormat:@"%ld  %@", (long)position, String(field[@"label"])];
+        NSString *value = values[@(index)];
+        if (value.length) title = [NSString stringWithFormat:@"%@  —  %@", title, value];
         NSString *subtitle = facts.count ? [facts componentsJoinedByString:@" · "] : @"No data identifier in the catalog";
         if (!Matches([NSString stringWithFormat:@"%@ %@", title, subtitle], query)) return;
-        [rows addObject:signal ? @{@"title": title, @"subtitle": subtitle, @"record": record} : @{@"title": title, @"subtitle": subtitle}];
+        NSMutableDictionary *row = [@{@"title": title, @"subtitle": subtitle, @"field": @(index)} mutableCopy];
+        if (did.length) row[@"did"] = did;
+        if (signal) row[@"record"] = record;
+        [rows addObject:row];
     };
     if (group) {
         for (NSDictionary *member in Items(group[@"members"])) {
             NSInteger index = [member[@"f"] integerValue];
-            if (InProfile(member[@"p"], profile) && index < (NSInteger)fields.count) add([member[@"n"] integerValue], fields[index]);
+            if (InProfile(member[@"p"], profile) && index < (NSInteger)fields.count) add([member[@"n"] integerValue], index);
         }
     } else {
         NSInteger position = 0;
-        for (NSDictionary *field in fields) if (![field[@"allData"] isEqual:@NO]) add(++position, field);
+        for (NSUInteger index = 0; index < fields.count; index++) if (![fields[index][@"allData"] isEqual:@NO]) add(++position, index);
     }
     self.readingRows = rows;
     [self.readingTable reloadData];
-    [self.readingTable scrollRowToVisible:0];
     self.readingCount.stringValue = query.length ? [NSString stringWithFormat:@"%lu of %lu", (unsigned long)rows.count, (unsigned long)total]
                                                  : [NSString stringWithFormat:@"%lu %@", (unsigned long)total, total == 1 ? @"reading" : @"readings"];
+}
+
+// Matches liveModules in modules_darwin.go: the modules with a read path confirmed on the owner's truck.
+static BOOL ModuleReadable(NSDictionary *module) {
+    return [@[@"Main Body", @"Engine"] containsObject:String(module[@"name"])];
+}
+
+- (NSUInteger)listedIdentifiers {
+    NSMutableSet *identifiers = [NSMutableSet new];
+    for (NSDictionary *row in self.readingRows) if (row[@"did"]) [identifiers addObject:row[@"did"]];
+    return identifiers.count;
+}
+
+// Reads the identifiers behind the listed readings, so a filter or a named list keeps the read short.
+- (void)readModule:(id)sender {
+    NSMutableArray *fields = [NSMutableArray new];
+    for (NSDictionary *row in self.readingRows) if (row[@"did"]) [fields addObject:[row[@"field"] stringValue]];
+    if (!fields.count) return;
+    macstream_action("read-module", (char *)self.moduleCategory.stringValue.UTF8String,
+                     (char *)[fields componentsJoinedByString:@","].UTF8String, "", "");
+}
+
+- (void)updateModuleRead {
+    if (!self.moduleReadButton) return;
+    NSDictionary *module = self.modulesByCategory[self.moduleCategory];
+    BOOL demo = [self.state[@"Connected"] boolValue] && [self.state[@"Demo"] boolValue];
+    BOOL connected = [self.state[@"Connected"] boolValue] && ([self.state[@"WiCAN"] boolValue] || demo);
+    BOOL busy = [self.state[@"Busy"] boolValue], readable = ModuleReadable(module);
+    NSDictionary *read = self.state[@"ModuleRead"];
+    BOOL thisModule = [read[@"Category"] isEqual:self.moduleCategory];
+    NSUInteger count = [self listedIdentifiers];
+    self.moduleReadButton.enabled = connected && readable && !busy && count > 0;
+    self.moduleReadButton.title = thisModule && !busy ? @"Read Again" : @"Read";
+    NSString *raw = @"State readings use Techstream's labels. Numbers show their raw value until their scaling is mapped.";
+    NSString *hint;
+    if (thisModule && busy) {
+        hint = [NSString stringWithFormat:@"Reading %@ of %@ identifiers from %@ with service 0x22 only…",
+                read[@"Done"], read[@"Total"], module[@"name"]];
+    } else if (thisModule && String(read[@"Error"]).length) {
+        hint = String(read[@"Error"]);
+    } else if (!readable) {
+        hint = @"MacStream can read Main Body and Engine, the modules with a read path confirmed on this truck.";
+    } else if (!connected) {
+        hint = @"Connect a WiCAN Pro v6 with the truck awake to read these values, or use Try Demo.";
+    } else if (thisModule) {
+        hint = [NSString stringWithFormat:@"Read %@ identifiers at %@. %@%@", read[@"Total"], DisplayTime(String(read[@"Time"])), raw,
+                demo ? @" Try Demo replays the values captured on this truck; other identifiers show UNAVAILABLE." : @""];
+    } else {
+        hint = [NSString stringWithFormat:@"Read sends service 0x22 for the %lu %@ in this list. Filter or pick a named list to read fewer. %@",
+                (unsigned long)count, count == 1 ? @"identifier" : @"identifiers", raw];
+    }
+    self.moduleReadHint.stringValue = hint;
+    NSString *key = thisModule ? [NSString stringWithFormat:@"%@|%@", read[@"Time"], read[@"Done"]] : @"";
+    if (![key isEqualToString:self.renderedModuleRead]) {
+        self.renderedModuleRead = key;
+        [self fillReadings];  // keeps the scroll position while values arrive
+    }
 }
 
 // Double-clicking a reading this truck has answered opens its Signal Map record.
@@ -2572,6 +2655,7 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
     [self updateTundraEvidence:connected busy:busy];
     [self updateTundraSignalMap:connected || demo busy:busy];
     [self updateTundraSettings];
+    [self updateModuleRead];
     self.tundraSession.stringValue = demo ? @"SIMULATED VEHICLE" : connected ? @"WiCAN" : @"OFFLINE";
     self.bodyRead.enabled = self.openingsRead.enabled = connected && !busy;
     self.demoLampTest.enabled = self.demoBlower.enabled = demo && !busy;

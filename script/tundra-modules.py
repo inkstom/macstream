@@ -25,12 +25,10 @@ def profiles(text):
     return [int(p) for p in text.split(",")]
 
 
-def states(pairs):
-    return " / ".join(label for _, label in json.loads(pairs or "[]"))
-
-
 menu = rows("2023-tundra-modules.csv")
 values = rows("2023-tundra-display-values.csv")
+bits = {(r["ecu_file"], r["ddb_section"], r["ddb_row"]): [int(r["bit_start_raw"]), int(r["bit_end_raw"])]
+        for r in rows("2023-tundra-field-inventory.csv") if r["bit_start_raw"]}
 excluded = {(r["ecu_file"], r["section"], r["field_row"]) for r in rows("2023-tundra-all-data-exclusions.csv")}
 
 modules, fields_at = {}, {}
@@ -42,7 +40,10 @@ for r in values:
     module = modules[int(r["category_key"])]
     key = (r["ecu_file"], r["section"], r["source_row"])
     fields_at[key] = len(module["fields"])
-    field = {"label": r["label"], "unit": r["catalog_default_unit"], "did": r["catalog_did"], "states": states(r["display_value_label_pairs"])}
+    # bits: the installer's raw numbering, bit 0 being the most significant bit of the first data byte.
+    # states: [code, label] pairs from Techstream's display patterns.
+    field = {"label": r["label"], "unit": r["catalog_default_unit"], "did": r["catalog_did"], "bits": bits.get(key),
+             "kind": int(r["catalog_display_kind"] or 0), "states": json.loads(r["display_value_label_pairs"] or "[]")}
     field = {k: v for k, v in field.items() if v}  # most rows have no unit or states; keep the embed small
     if key in excluded:
         field["allData"] = False
