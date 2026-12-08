@@ -229,7 +229,7 @@ static NSArray<NSDictionary *> *Pages(void) {
         @{@"title": @"Saved Data", @"symbol": @"clock.arrow.circlepath", @"tab": @5,
           @"summary": @"Past health checks, Signal Map reads and evidence runs. Compare two or export one.", @"keywords": @"history sessions saved compare export PDF CSV share report"},
         @{@"title": @"Utilities", @"symbol": @"wrench.and.screwdriver", @"tab": @6,
-          @"summary": @"Readiness monitors, supply voltage and a passive CAN bus check.", @"keywords": @"readiness monitors emissions MIL check engine voltage battery CAN bus frames rate listen"},
+          @"summary": @"Readiness monitors, emissions test results, calibration IDs, supply voltage and a passive CAN bus check.", @"keywords": @"readiness monitors emissions MIL check engine mode 06 test results limits pass fail calibration CVN software voltage battery CAN bus frames rate listen"},
         @{@"group": @"2023 Tundra"},
         @{@"title": @"Data List", @"symbol": @"list.bullet.rectangle", @"tab": @3, @"section": @0,
           @"summary": @"Main Body snapshot: door locks, rear glass and headlight switch.", @"keywords": @"door lock openings hood tailgate main body"},
@@ -1025,6 +1025,8 @@ static Dashboard *dashboard;
         @[@"Read ECU Evidence", @"Run the read-only Main Body comparisons.", @"readControlEvidence:", @(wican && !busy), @"ECU Evidence"],
         @[@"Clear Trouble Codes…", @"Erase codes after a confirmation, then scan again.", @"showClearCodes:", @(connected && !busy && [self clearGroups].count), @"Trouble Codes"],
         @[@"Read Readiness Monitors", @"See which emissions monitors have completed.", @"readReadiness:", @(connected && !busy), @"Utilities"],
+        @[@"Read Emissions Test Results", @"See each emissions self-test's value and limits.", @"readMonitorTests:", @(connected && !busy), @"Utilities"],
+        @[@"Read Calibration IDs", @"See the powertrain ECU's software calibration IDs.", @"readCalibrations:", @(connected && !busy), @"Utilities"],
         @[@"Check CAN Bus", @"Listen for 10 seconds and count frames per ID.", @"checkBus:", @((wican || demo) && !busy), @"Utilities"],
         @[@"Copy Diagnostic Report", @"Copy the last module scan as text.", @"copyReport:", @([self savedFile:@"scan"] != nil), @""],
         @[@"Select Vehicle…", @"Choose the vehicle profile and see what the VIN says.", @"selectVehicle:", @YES, @""],
@@ -2909,6 +2911,8 @@ static BOOL ModuleReadable(NSDictionary *module) {
 
 - (void)readReadiness:(id)sender { [self send:@"readiness"]; }
 - (void)checkBus:(id)sender { [self send:@"bus-check"]; }
+- (void)readMonitorTests:(id)sender { [self send:@"monitor-tests"]; }
+- (void)readCalibrations:(id)sender { [self send:@"calibration-ids"]; }
 
 - (void)buildUtilitiesPage {
     self.utilitiesScroll = Scroller();
@@ -2927,7 +2931,9 @@ static BOOL ModuleReadable(NSDictionary *module) {
     NSDictionary *state = self.state;
     NSArray *shown = @[state[@"Connected"] ?: @NO, state[@"Busy"] ?: @NO, state[@"Demo"] ?: @NO, state[@"WiCAN"] ?: @NO,
         state[@"Voltage"] ?: @"", state[@"Readiness"] ?: @"", state[@"ReadinessError"] ?: @"", state[@"ReadinessTime"] ?: @"",
-        state[@"BusCheck"] ?: @"", state[@"BusCheckError"] ?: @"", state[@"BusCheckTime"] ?: @""];
+        state[@"BusCheck"] ?: @"", state[@"BusCheckError"] ?: @"", state[@"BusCheckTime"] ?: @"",
+        state[@"MonitorTests"] ?: @"", state[@"MonitorTestsError"] ?: @"", state[@"MonitorTestsTime"] ?: @"",
+        state[@"Calibrations"] ?: @"", state[@"CalibrationsError"] ?: @"", state[@"CalibrationsTime"] ?: @""];
     NSString *key = shown.description;
     if ([key isEqualToString:self.utilitiesKey]) return;
     self.utilitiesKey = key;
@@ -2967,6 +2973,74 @@ static BOOL ModuleReadable(NSDictionary *module) {
                                              : @"Every supported monitor has completed."));
     }
     FullWidth(cards, Card(monitors));
+
+    NSButton *readTests = [NSButton buttonWithTitle:@"Read Test Results" target:self action:@selector(readMonitorTests:)];
+    readTests.enabled = connected && !busy;
+    NSStackView *results = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    FullWidth(results, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Emissions test results"), Spacer(), readTests]));
+    NSArray *tests = Items(state[@"MonitorTests"]);
+    NSString *testsError = String(state[@"MonitorTestsError"]);
+    if (testsError.length) FullWidth(results, Note([@"The powertrain ECU didn't return every test result: " stringByAppendingString:testsError]));
+    if (!tests.count && !testsError.length) {
+        FullWidth(results, Note(String(state[@"MonitorTestsTime"]).length ? @"The powertrain ECU reported no test results."
+            : connected ? @"Select Read Test Results to see the value and limits of each emissions self-test the ECU last ran (OBD-II mode 06)."
+                        : @"Connect to the vehicle to read its emissions test results."));
+    }
+    if (tests.count) {
+        NSUInteger failed = 0;
+        for (NSDictionary *test in tests) failed += [test[@"Result"] isEqualToString:@"Fail"];
+        FullWidth(results, Label([NSString stringWithFormat:@"%lu %@ · %lu failed · read %@", (unsigned long)tests.count, tests.count == 1 ? @"result" : @"results",
+            (unsigned long)failed, DisplayTime(String(state[@"MonitorTestsTime"]))], 12, NSFontWeightRegular, NSColor.secondaryLabelColor));
+        NSString *group = nil;
+        for (NSDictionary *test in tests) {
+            if (![String(test[@"Monitor"]) isEqualToString:group]) {
+                group = String(test[@"Monitor"]);
+                FullWidth(results, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
+                    Label(group, 13, NSFontWeightSemibold, NSColor.labelColor), Spacer(),
+                    ValueCell(@"Value", 80, YES), ValueCell(@"Minimum", 80, YES), ValueCell(@"Maximum", 80, YES), ValueCell(@"Unit", 50, YES), ChipCell(@"", 60)]));
+            }
+            NSTextField *name = Label(String(test[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor);
+            name.toolTip = String(test[@"ID"]);
+            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[name, Spacer(),
+                ValueCell(String(test[@"Value"]), 80, NO), ValueCell(String(test[@"Minimum"]), 80, NO), ValueCell(String(test[@"Maximum"]), 80, NO),
+                ValueCell(String(test[@"Unit"]), 50, NO), ChipCell([String(test[@"Result"]) uppercaseString], 60)]);
+            [line.heightAnchor constraintEqualToConstant:22].active = YES;
+            FullWidth(results, line);
+        }
+        FullWidth(results, Note(@"Names and scaling come from Toyota's Techstream catalog; hover a name for its monitor, test and scaling IDs. "
+                                 "A result without a unit or verdict isn't in the catalog and shows the ECU's raw words. "
+                                 "Results are from the last time each test ran, and a test that hasn't run since codes were cleared may show zeros."));
+    }
+    FullWidth(cards, Card(results));
+
+    NSButton *readCalibrations = [NSButton buttonWithTitle:@"Read Calibration IDs" target:self action:@selector(readCalibrations:)];
+    readCalibrations.enabled = connected && !busy;
+    NSStackView *software = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    FullWidth(software, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Calibration IDs"), Spacer(), readCalibrations]));
+    NSArray *calibrations = Items(state[@"Calibrations"]);
+    NSString *calibrationsError = String(state[@"CalibrationsError"]);
+    if (calibrationsError.length) {
+        FullWidth(software, Note([@"The powertrain ECU didn't return calibration IDs: " stringByAppendingString:calibrationsError]));
+    } else if (!calibrations.count) {
+        FullWidth(software, Note(connected ? @"Select Read Calibration IDs to see the software calibrations in the powertrain ECU (OBD-II mode 09)."
+                                           : @"Connect to the vehicle to read its calibration IDs."));
+    } else {
+        FullWidth(software, Label([@"Read " stringByAppendingString:DisplayTime(String(state[@"CalibrationsTime"]))], 12, NSFontWeightRegular, NSColor.secondaryLabelColor));
+        FullWidth(software, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
+            Label(@"Calibration ID", 11, NSFontWeightSemibold, NSColor.secondaryLabelColor), Spacer(), ValueCell(@"CVN", 100, YES)]));
+        for (NSDictionary *calibration in calibrations) {
+            NSTextField *identifier = Label(String(calibration[@"ID"]), 13, NSFontWeightRegular, NSColor.labelColor);
+            identifier.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+            identifier.selectable = YES;
+            NSString *cvn = String(calibration[@"CVN"]);
+            NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[identifier, Spacer(), ValueCell(cvn.length ? cvn : @"—", 100, NO)]);
+            [line.heightAnchor constraintEqualToConstant:22].active = YES;
+            FullWidth(software, line);
+        }
+        FullWidth(software, Note(@"Compare an ID with Toyota's service bulletins to see whether a reflash applies; MacStream can't check for updates. "
+                                  "The CVN is a checksum of that calibration, which emissions inspections use to spot modified software."));
+    }
+    FullWidth(cards, Card(software));
 
     NSString *voltage = String(state[@"Voltage"]);
     NSTextField *volts = Label(voltage.length && connected ? voltage : @"—", 22, NSFontWeightSemibold, NSColor.labelColor);

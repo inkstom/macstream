@@ -39,7 +39,24 @@ func (d Demo) Request(address uint32, p ...byte) ([]byte, error) {
 	}
 	switch p[0] {
 	case 0x09:
-		return append([]byte{0x49, 0x02, 0x01}, "JTDDEM00000000001"...), nil
+		switch p[1] {
+		case 0x02:
+			return append([]byte{0x49, 0x02, 0x01}, "JTDDEM00000000001"...), nil
+		case 0x04:
+			return append([]byte{0x49, 0x04, 0x01}, "DEMOCAL000001\x00\x00\x00"...), nil
+		case 0x06:
+			return []byte{0x49, 0x06, 0x01, 0x1A, 0x2B, 0x3C, 0x4D}, nil
+		}
+	case 0x06:
+		switch p[1] {
+		case 0x00:
+			return []byte{0x46, 0x00, 0, 0, 0, 1}, nil // only MIDs from 0x21 on
+		case 0x20:
+			return []byte{0x46, 0x20, 0x80, 0, 0, 0}, nil // MID 0x21, catalyst bank 1
+		case 0x21:
+			// Values from the Techstream map's Monitor Details examples.
+			return []byte{0x46, 0x21, 0xA7, 0x8C, 0xFF, 0xE7, 0xFF, 0x9C, 0x00, 0x64, 0x21, 0xA1, 0x86, 0, 2, 0, 0, 0, 1}, nil
+		}
 	case 0x03:
 		if d.Cleared[0x7E0] {
 			return []byte{0x43, 0}, nil

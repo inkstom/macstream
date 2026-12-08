@@ -74,6 +74,10 @@ type viewState struct {
 	Voltage                                 string // control module supply, from the last read
 	Readiness                               *diag.Readiness
 	ReadinessError, ReadinessTime           string
+	MonitorTests                            []diag.MonitorTest
+	MonitorTestsError, MonitorTestsTime     string
+	Calibrations                            []diag.Calibration
+	CalibrationsError, CalibrationsTime     string
 	ClearResults                            []clearResult
 	BusCheck                                []busFrame
 	BusCheckTime, BusCheckError             string
@@ -683,6 +687,30 @@ func runDiagnostics() {
 					state.Readiness = &readiness
 				}
 				state.Busy = false
+			case "monitor-tests":
+				if !state.Connected || state.Busy {
+					continue
+				}
+				state.Busy, state.Live = true, false
+				publish(state)
+				tests, err := session.MonitorTests()
+				state.MonitorTests, state.MonitorTestsError, state.MonitorTestsTime = tests, "", time.Now().Format(time.RFC3339)
+				if err != nil {
+					state.MonitorTestsError = err.Error()
+				}
+				state.Busy = false
+			case "calibration-ids":
+				if !state.Connected || state.Busy {
+					continue
+				}
+				state.Busy, state.Live = true, false
+				publish(state)
+				calibrations, err := session.CalibrationIDs()
+				state.Calibrations, state.CalibrationsError, state.CalibrationsTime = calibrations, "", time.Now().Format(time.RFC3339)
+				if err != nil {
+					state.CalibrationsError = err.Error()
+				}
+				state.Busy = false
 			case "clear-codes":
 				targets, err := clearTargets(a.address, state.Modules)
 				if !state.Connected || state.Busy || err != nil {
@@ -757,6 +785,8 @@ func runDiagnostics() {
 				clear(foundRoutes) // the next connection may be another truck
 				state.Voltage, state.Readiness, state.ReadinessError, state.ReadinessTime, state.ClearResults = "", nil, "", "", nil
 				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
+				state.MonitorTests, state.MonitorTestsError, state.MonitorTestsTime = nil, "", ""
+				state.Calibrations, state.CalibrationsError, state.CalibrationsTime = nil, "", ""
 				state.CustomizeReads, state.DemoSettings = nil, nil
 				state.MechanicalWindowClose = nil
 				state.DemoAppliedSetting, state.ActiveTestResult = "", ""

@@ -668,7 +668,7 @@ func parseMainBodyReply(service byte, identifier []byte, response string) ([]byt
 // (mode 04, UDS 0x14 all groups), which MacStream sends only after its confirmation sheet.
 func diagnosticAllowed(address uint32, data []byte) bool {
 	if address == 0x7E0 {
-		return len(data) == 2 && (data[0] == 0x01 || (data[0] == 0x09 && data[1] == 0x02)) ||
+		return len(data) == 2 && (data[0] == 0x01 || data[0] == 0x06 || (data[0] == 0x09 && (data[1] == 0x02 || data[1] == 0x04 || data[1] == 0x06))) ||
 			len(data) == 1 && (data[0] == 0x03 || data[0] == 0x07 || data[0] == 0x0A || data[0] == 0x04)
 	}
 	switch address {

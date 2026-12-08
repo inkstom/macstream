@@ -105,7 +105,7 @@ func (d *Driver) Request(address uint32, payload ...byte) ([]byte, error) {
 			return nil, fmt.Errorf("ECU declined service (NRC 0x%02X)", reply[2])
 		}
 		if len(reply) != 0 && reply[0] == payload[0]+0x40 {
-			if (payload[0] == 0x01 || payload[0] == 0x09 || payload[0] == 0x19) && (len(reply) < 2 || reply[1] != payload[1]) {
+			if (payload[0] == 0x01 || payload[0] == 0x06 || payload[0] == 0x09 || payload[0] == 0x19) && (len(reply) < 2 || reply[1] != payload[1]) {
 				continue
 			}
 			return reply, nil

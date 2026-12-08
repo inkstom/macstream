@@ -62,9 +62,9 @@ func (b *Bus) at(command string) error {
 }
 
 func (b *Bus) Request(address uint32, payload ...byte) ([]byte, error) {
-	// The services diag.Session uses: live data, codes and vehicle info, plus clearing codes (04, 14),
+	// The services diag.Session uses: live data, codes, test results and vehicle info, plus clearing codes (04, 14),
 	// which MacStream sends only after its confirmation sheet.
-	if len(payload) == 0 || !bytes.ContainsRune([]byte{0x01, 0x03, 0x04, 0x07, 0x09, 0x0A, 0x14, 0x19}, rune(payload[0])) {
+	if len(payload) == 0 || !bytes.ContainsRune([]byte{0x01, 0x03, 0x04, 0x06, 0x07, 0x09, 0x0A, 0x14, 0x19}, rune(payload[0])) {
 		return nil, errors.New("request is outside the supported diagnostic services")
 	}
 	if address != b.header {
