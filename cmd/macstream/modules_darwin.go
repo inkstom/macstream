@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,9 +27,13 @@ type moduleField struct {
 }
 
 type catalogModule struct {
-	Category int
-	Name     string
-	Fields   []moduleField
+	Category   int
+	Name, File string
+	Fields     []moduleField
+	Groups     []struct {
+		Name    string
+		Members []struct{ F int } // F indexes Fields
+	}
 }
 
 // moduleRead is the last read from the Modules page. Rows fill in as each identifier answers.
@@ -38,6 +43,7 @@ type moduleRead struct {
 	Done, Total   int // identifiers read so far, and in this read
 	Rows          []moduleReading
 	Status, Error string `json:",omitempty"`
+	Note          string `json:",omitempty"` // the outcome of a Customize change made after the read
 	Route         string `json:",omitempty"` // where a searched module answered
 }
 
@@ -54,11 +60,16 @@ var liveModules = map[string]wican.SignalECU{
 
 // moduleSearch is for a module whose address on the truck is not known yet: MacStream asks each route in turn for an
 // identifier that module defines, and uses the first route whose positive reply is long enough for that record.
+// With no probe it asks for the first identifier being read; with one route it reads there without asking first.
 type moduleSearch struct {
 	probe  uint16
 	length int
 	routes []wican.Route
 }
+
+// candidates lists, by part number prefix from the December 4 scan, where the module could answer. Where two modules
+// share a prefix each tries its likelier address first; the route the read used is shown with the result.
+func candidates(routes ...wican.Route) moduleSearch { return moduleSearch{routes: routes} }
 
 var searchModules = map[string]moduleSearch{
 	// 0x2021 holds the five transmitter slots' wheel positions, one byte each. 0x750/A7 is the target older Toyota
@@ -75,6 +86,34 @@ var searchModules = map[string]moduleSearch{
 	"Circumference Monitoring Camera Control Module": {probe: 0x2290, length: 2, routes: []wican.Route{
 		{Gateway: true, Target: 0x7B}, {Gateway: true, Target: 0x6D},
 	}},
+	"Brake/EPB":                candidates(address(0x7B0)),
+	"EMPS":                     candidates(address(0x7A1)),
+	"Combination Meter":        candidates(address(0x7C0)),
+	"SRS Airbag":               candidates(address(0x780)),
+	"Four Wheel Drive":         candidates(address(0x701), address(0x741)),
+	"Blind Spot Monitor \"A\"": candidates(gateway(0x41), gateway(0x42)),
+	"Blind Spot Monitor \"B\"": candidates(gateway(0x42), gateway(0x41)),
+	"Power Distribution Box":   candidates(gateway(0x4A), gateway(0x4D)),
+	"Power Integration No.1":   candidates(gateway(0x4D), gateway(0x4A)),
+	"Central Gateway":          candidates(gateway(0x5F)),
+	"Clearance Warning":        candidates(gateway(0x67)),
+	"Front Recognition Camera": candidates(gateway(0x6D)),
+	"Front Radar Sensor":       candidates(gateway(0x0F)),
+	"Smart Key":                candidates(gateway(0xB5)),
+	"Telematics":               candidates(gateway(0xC7)),
+}
+
+// readableModules names every catalog module MacStream can read on the truck, for the Modules page.
+func readableModules() []string {
+	var names []string
+	for name := range liveModules {
+		names = append(names, name)
+	}
+	for name := range searchModules {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
 }
 
 // foundRoutes remembers where each searched module answered. Only the main loop touches it.
@@ -104,26 +143,6 @@ func readModule(bus *wican.Client, category int, fields []int, samples []signalE
 		return read
 	}
 	readID := func(id uint16) ([]byte, error) { return bus.ReadDataID(ecu, id) }
-	if searched && bus != nil {
-		route, found := foundRoutes[module.Name]
-		for i := 0; !found && i < len(search.routes); i++ {
-			route = search.routes[i]
-			read.Status = fmt.Sprintf("Looking for %s at %s (%d of %d)…", module.Name, route, i+1, len(search.routes))
-			if progress != nil {
-				progress(read)
-			}
-			data, err := bus.ReadRouteDataID(route, search.probe)
-			found = err == nil && len(data) >= search.length
-		}
-		read.Status = ""
-		if !found {
-			read.Error = fmt.Sprintf("%s did not answer identifier 0x%04X at any of the %d addresses MacStream tried.",
-				module.Name, search.probe, len(search.routes))
-			return read
-		}
-		foundRoutes[module.Name], read.Route = route, route.String()
-		readID = func(id uint16) ([]byte, error) { return bus.ReadRouteDataID(route, id) }
-	}
 	byDID := map[string][]int{}
 	var order []string
 	for _, index := range fields {
@@ -135,6 +154,34 @@ func readModule(bus *wican.Client, category int, fields []int, samples []signalE
 			order = append(order, did)
 		}
 		byDID[did] = append(byDID[did], index)
+	}
+	if searched && bus != nil {
+		probe, length := search.probe, search.length
+		if probe == 0 && len(order) > 0 {
+			id, _ := strconv.ParseUint(strings.TrimPrefix(order[0], "0x"), 16, 16)
+			probe, length = uint16(id), 1
+		}
+		route, found := foundRoutes[module.Name]
+		if !found && len(search.routes) == 1 {
+			route, found = search.routes[0], true
+		}
+		for i := 0; !found && i < len(search.routes); i++ {
+			route = search.routes[i]
+			read.Status = fmt.Sprintf("Looking for %s at %s (%d of %d)…", module.Name, route, i+1, len(search.routes))
+			if progress != nil {
+				progress(read)
+			}
+			data, err := bus.ReadRouteDataID(route, probe)
+			found = err == nil && len(data) >= length
+		}
+		read.Status = ""
+		if !found {
+			read.Error = fmt.Sprintf("%s did not answer identifier 0x%04X at any of the %d addresses MacStream tried.",
+				module.Name, probe, len(search.routes))
+			return read
+		}
+		foundRoutes[module.Name], read.Route = route, route.String()
+		readID = func(id uint16) ([]byte, error) { return bus.ReadRouteDataID(route, id) }
 	}
 	read.Total = len(order)
 	for _, did := range order {

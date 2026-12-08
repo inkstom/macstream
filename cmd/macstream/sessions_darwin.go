@@ -299,6 +299,9 @@ func sessionReport(s savedSession) string {
 			if code.Detail != "" {
 				fmt.Fprintf(&b, "      %s\n", code.Detail)
 			}
+			for _, line := range code.FreezeFrame {
+				fmt.Fprintf(&b, "      %s\n", line)
+			}
 		}
 	}
 	if len(s.Modules) == 0 {

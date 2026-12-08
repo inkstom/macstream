@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -145,6 +146,12 @@ func macstream_signals() *C.char {
 //export macstream_modules
 func macstream_modules() *C.char {
 	return C.CString(tundraModules)
+}
+
+//export macstream_readable_modules
+func macstream_readable_modules() *C.char {
+	text, _ := json.Marshal(readableModules())
+	return C.CString(string(text))
 }
 
 //export macstream_active_tests
@@ -538,6 +545,36 @@ func runDiagnostics() {
 				})
 				state.ModuleRead = &read
 				state.Busy = false
+			case "customize-write": // driver: module category; path: field index; address: the chosen state's code
+				bus, _ := unwrap(session.Bus).(*wican.Client)
+				category, err1 := strconv.Atoi(a.driver)
+				index, err2 := strconv.Atoi(a.path)
+				code, err3 := strconv.ParseInt(a.address, 10, 64)
+				if !state.Connected || bus == nil || state.Busy || errors.Join(err1, err2, err3) != nil ||
+					state.ActiveTest != nil && state.ActiveTest.Running {
+					continue
+				}
+				state.Busy = true
+				publish(state)
+				back, message, err := writeSetting(session, bus, category, index, code)
+				if read := state.ModuleRead; read != nil && read.Category == category {
+					updated := *read
+					updated.Rows = slices.Clone(read.Rows)
+					if back != nil {
+						did := loadModules()[category].Fields[index].DID
+						for i, row := range updated.Rows {
+							if f := loadModules()[category].Fields[row.Field]; f.DID == did {
+								updated.Rows[i].Value, updated.Rows[i].Status = decodeField(f, back), "READ OK"
+							}
+						}
+					}
+					updated.Note = message
+					if err != nil {
+						updated.Note = "Not changed: " + err.Error()
+					}
+					state.ModuleRead = &updated
+				}
+				state.Busy = false
 			case "active-test-start": // address: the test's index in macstream_active_tests
 				bus, _ := unwrap(session.Bus).(*wican.Client)
 				index, err := strconv.Atoi(a.address)
@@ -924,13 +961,20 @@ func scan(session diag.Session, state *viewState, toyotaCodes bool) {
 		state.VIN, _ = session.VIN()
 	}
 	readVoltage(session, state)
-	session.Scan(func(module diag.Module) {
+	report := func(module diag.Module) {
 		if toyotaCodes {
 			nameToyotaCodes(&module)
 		}
 		state.Modules = append(state.Modules, module)
 		publish(*state)
-	})
+	}
+	// A WiCAN reaches the Tundra's modules behind the body gateway too, so the 2023 Tundra profile reads all of them.
+	if bus, ok := unwrap(session.Bus).(*wican.Client); ok && toyotaCodes {
+		session.ScanPowertrain(report)
+		scanTundraModules(bus, loadSignalMap(), report)
+	} else {
+		session.Scan(report)
+	}
 	state.Busy, state.ScanTime = false, time.Now().Format(time.RFC3339)
 	record(state, savedSession{Kind: "scan", Time: state.ScanTime, Modules: state.Modules})
 }

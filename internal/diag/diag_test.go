@@ -3,6 +3,7 @@ package diag
 import (
 	"errors"
 	"math"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -37,7 +38,7 @@ func TestIncompleteResponsesAreNotReportedAsNoCodes(t *testing.T) {
 	if _, err := parseOBDCodes([]byte{0x43, 0x02, 0x04, 0x20}, 0x03, true, "Stored"); err == nil {
 		t.Fatal("accepted a truncated CAN DTC reply")
 	}
-	if _, err := parseUDSCodes([]byte{0x59, 0x02, 0xFF, 0xC1}); err == nil {
+	if _, err := ParseUDSCodes([]byte{0x59, 0x02, 0xFF, 0xC1}); err == nil {
 		t.Fatal("accepted a truncated UDS DTC reply")
 	}
 	if codes, err := parseOBDCodes([]byte{0x43, 0x04, 0x20, 0, 0}, 0x03, false, "Stored"); err != nil || len(codes) != 1 || codes[0].Code != "P0420" {
@@ -58,13 +59,13 @@ func TestCodeDetails(t *testing.T) {
 			t.Errorf("describe(%q) = %q, want %q", code, got, want)
 		}
 	}
-	codes, err := parseUDSCodes([]byte{0x59, 0x02, 0xFF, 0xC1, 0x20, 0x87, 0x09})
+	codes, err := ParseUDSCodes([]byte{0x59, 0x02, 0xFF, 0xC1, 0x20, 0x87, 0x09})
 	if err != nil || len(codes) != 1 {
 		t.Fatalf("UDS codes = %+v, %v", codes, err)
 	}
-	want := Code{"C12087", "UDS status 0x09 · test failed, confirmed",
-		"U0120-87 · Network · SAE generic · failure type 0x87, bus signal or message failure"}
-	if codes[0] != want {
+	want := Code{Code: "C12087", Status: "UDS status 0x09 · test failed, confirmed",
+		Detail: "U0120-87 · Network · SAE generic · failure type 0x87, bus signal or message failure"}
+	if !reflect.DeepEqual(codes[0], want) {
 		t.Fatalf("UDS code = %+v, want %+v", codes[0], want)
 	}
 	if statusFlags(0) != "" || statusFlags(0x80) != " · warning lamp requested" {

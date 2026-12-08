@@ -455,6 +455,39 @@ func (c *Client) ReadRouteDataID(route Route, id uint16) ([]byte, error) {
 	return data[2:], nil
 }
 
+// ReadRouteCodes asks the module at route for every trouble code (0x19 02 FF). The reply starts with its 0x59
+// service byte, the form diag.ParseUDSCodes reads.
+func (c *Client) ReadRouteCodes(route Route) ([]byte, error) {
+	data, err := c.routeRequest(route, 0x19, 0x02, 0xFF)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte{0x59}, data...), nil
+}
+
+// ReadRouteFreezeFrame asks for every snapshot record stored with one trouble code (0x19 04 code FF) and returns the
+// reply after its service byte: 04, the code, its status, then each record.
+func (c *Client) ReadRouteFreezeFrame(route Route, code [3]byte) ([]byte, error) {
+	return c.routeRequest(route, 0x19, 0x04, code[0], code[1], code[2], 0xFF)
+}
+
+// ClearRouteCodes erases every trouble code group in the module at route (0x14 FF FF FF).
+func (c *Client) ClearRouteCodes(route Route) error {
+	_, err := c.routeRequest(route, 0x14, 0xFF, 0xFF, 0xFF)
+	return err
+}
+
+// WriteRouteDataID changes one record with service 0x2E in the extended session, then returns to the default session.
+// The caller reads the record back: a lost reply can still leave it changed.
+func (c *Client) WriteRouteDataID(route Route, id uint16, data []byte) error {
+	if _, err := c.routeRequest(route, 0x10, 0x03); err != nil {
+		return fmt.Errorf("could not enter the extended session: %w", err)
+	}
+	_, writeErr := c.routeRequest(route, append([]byte{0x2E, byte(id >> 8), byte(id)}, data...)...)
+	_, sessionErr := c.routeRequest(route, 0x10, 0x01)
+	return errors.Join(writeErr, sessionErr)
+}
+
 // StartActiveTest enters the extended diagnostic session and takes over output id with InputOutputControlByIdentifier
 // (0x2F, short-term adjustment) at state. While it runs, call TesterPresent at least every two seconds; StopActiveTest
 // hands the output back. If MacStream stops talking, the ECU's session timeout returns control on its own.

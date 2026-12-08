@@ -23,14 +23,18 @@ var loadCodes = sync.OnceValue(func() map[string]map[string]string {
 	return codes
 })
 
-// codeFiles lists, for each address diag.Session.Scan reads, the Techstream ECU files whose code names apply, in lookup order.
-// The OBD-II powertrain modes answer for engine, transmission and hybrid control together.
+// codeFiles lists, for the scan addresses outside tundraCheck, the Techstream ECU files whose code names apply, in lookup
+// order. The OBD-II powertrain modes answer for engine, transmission and hybrid control together.
 var codeFiles = map[string][]string{
 	"0x7E0": {"Engine_P5.ddb", "ECT_P5.ddb", "HV_P5.ddb"},
-	"0x7B0": {"ABS_P5.ddb"},
-	"0x780": {"A_B_CAN_P5.ddb"},
 	"0x7D2": {"HV_P5.ddb"},
-	"0x7C0": {"Meter_P5.ddb"},
+}
+
+func filesAt(address string) []string {
+	if m, ok := checkModuleAt(address); ok {
+		return m.Files
+	}
+	return codeFiles[address]
 }
 
 func nameToyotaCodes(m *diag.Module) {
@@ -47,7 +51,7 @@ func toyotaCodeName(address, code string) string {
 	if raw, err := hex.DecodeString(code); err == nil && len(raw) == 3 {
 		code = diag.DTC(raw[0], raw[1]) + code[4:]
 	}
-	for _, file := range codeFiles[address] {
+	for _, file := range filesAt(address) {
 		table := loadCodes()[file]
 		if len(code) == 7 {
 			if name, ok := table[code]; ok {

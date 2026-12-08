@@ -412,6 +412,7 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSSearchField *readingFilter;
 @property NSTextField *moduleInfo, *readingCount, *moduleReadHint;
 @property NSButton *moduleReadButton;
+@property NSButton *moduleChangeButton;
 @property NSString *renderedModuleRead;
 @property NSInteger pageRow;
 @property NSInteger returnRow;
@@ -816,7 +817,10 @@ static Dashboard *dashboard;
         [self showModuleGroups];
         return;
     }
-    if (notification.object == self.readingTable) return;
+    if (notification.object == self.readingTable) {
+        [self updateModuleRead];
+        return;
+    }
     NSInteger row = self.sidebar.selectedRow;
     if (row >= 0 && row != self.pageRow) [self showPage:row];
 }
@@ -2441,6 +2445,8 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
     self.readingCount = Label(@"", 12, NSFontWeightMedium, NSColor.secondaryLabelColor);
     self.moduleInfo = Note(@"");
     self.moduleReadButton = [NSButton buttonWithTitle:@"Read" target:self action:@selector(readModule:)];
+    self.moduleChangeButton = [NSButton buttonWithTitle:@"Change Setting…" target:self action:@selector(changeModuleSetting:)];
+    self.moduleChangeButton.toolTip = @"In a Customize list, change the selected setting on the truck after reading it.";
     self.moduleReadHint = Note(@"");
     self.renderedModuleRead = nil;
 
@@ -2466,7 +2472,7 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
 
     NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
     FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
-        self.moduleProfile, self.moduleGroup, Spacer(), self.readingCount, self.readingFilter, self.moduleReadButton
+        self.moduleProfile, self.moduleGroup, Spacer(), self.readingCount, self.readingFilter, self.moduleChangeButton, self.moduleReadButton
     ]));
     FullWidth(body, self.moduleInfo);
     FullWidth(body, self.moduleReadHint);
@@ -2584,10 +2590,11 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
                                                  : [NSString stringWithFormat:@"%lu %@", (unsigned long)total, total == 1 ? @"reading" : @"readings"];
 }
 
-// Matches liveModules and searchModules in modules_darwin.go: the modules MacStream can read or look for on the truck.
+// The modules MacStream has an address for on the truck, from Go's readableModules.
 static BOOL ModuleReadable(NSDictionary *module) {
-    return [@[@"Main Body", @"Engine", @"Air Conditioner", @"Tire Pressure Monitor",
-              @"Circumference Monitoring Camera Control Module"] containsObject:String(module[@"name"])];
+    static NSArray *names;
+    if (!names) names = JSONItems(macstream_readable_modules());
+    return [names containsObject:String(module[@"name"])];
 }
 
 - (NSUInteger)listedIdentifiers {
@@ -2603,6 +2610,49 @@ static BOOL ModuleReadable(NSDictionary *module) {
     if (!fields.count) return;
     macstream_action("read-module", (char *)self.moduleCategory.stringValue.UTF8String,
                      (char *)[fields componentsJoinedByString:@","].UTF8String, "", "");
+}
+
+// The selected reading when it is a Customize setting this module's last read returned: its field, labels and value.
+- (NSDictionary *)changeableSetting {
+    if (![self.moduleGroup.titleOfSelectedItem hasPrefix:@"Customize: "]) return nil;
+    NSInteger selected = self.readingTable.selectedRow;
+    NSDictionary *read = self.state[@"ModuleRead"];
+    if (selected < 0 || selected >= (NSInteger)self.readingRows.count || ![read[@"Category"] isEqual:self.moduleCategory]) return nil;
+    NSNumber *index = self.readingRows[selected][@"field"];
+    NSDictionary *field = Items(self.modulesByCategory[self.moduleCategory][@"fields"])[index.integerValue];
+    if ([field[@"kind"] integerValue] != 1 || Items(field[@"states"]).count < 2) return nil;
+    for (NSDictionary *row in Items(read[@"Rows"])) {
+        if ([row[@"Field"] isEqual:index] && [row[@"Status"] isEqual:@"READ OK"]) {
+            return @{@"field": index, @"label": String(field[@"label"]), @"states": Items(field[@"states"]), @"value": String(row[@"Value"])};
+        }
+    }
+    return nil;
+}
+
+// Confirms a new choice for the selected Customize setting; Go reads the record, changes only that setting and reads it back.
+- (void)changeModuleSetting:(id)sender {
+    NSDictionary *setting = [self changeableSetting];
+    if (!setting || self.window.attachedSheet) return;
+    NSPopUpButton *choice = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(0, 0, 260, 26)];
+    choice.accessibilityLabel = @"New setting value";
+    for (NSArray *state in setting[@"states"]) {
+        [choice addItemWithTitle:String(state.lastObject)];
+        choice.lastItem.representedObject = state.firstObject;
+        if ([String(state.lastObject) isEqualToString:setting[@"value"]]) [choice selectItem:choice.lastItem];
+    }
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = [@"Change " stringByAppendingString:setting[@"label"]];
+    alert.informativeText = [NSString stringWithFormat:@"The truck reads %@. MacStream checks that the truck is stopped, reads the record, "
+                             "changes only this setting, writes the record and reads it back. Keep the ignition on.", setting[@"value"]];
+    alert.accessoryView = choice;
+    [alert addButtonWithTitle:@"Change on Truck"];
+    [alert addButtonWithTitle:@"Cancel"];
+    NSNumber *category = self.moduleCategory;
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSAlertFirstButtonReturn || [choice.titleOfSelectedItem isEqualToString:setting[@"value"]]) return;
+        macstream_action("customize-write", (char *)category.stringValue.UTF8String, (char *)[setting[@"field"] stringValue].UTF8String,
+                         "", (char *)[choice.selectedItem.representedObject stringValue].UTF8String);
+    }];
 }
 
 - (void)updateModuleRead {
@@ -2626,8 +2676,10 @@ static BOOL ModuleReadable(NSDictionary *module) {
                 read[@"Done"], read[@"Total"], module[@"name"]];
     } else if (thisModule && String(read[@"Error"]).length) {
         hint = String(read[@"Error"]);
+    } else if (thisModule && String(read[@"Note"]).length) {
+        hint = String(read[@"Note"]);
     } else if (!readable) {
-        hint = @"MacStream can read Main Body, Engine, Air Conditioner, Tire Pressure Monitor and the camera control module.";
+        hint = @"MacStream has no address on the truck for this module yet.";
     } else if (!connected) {
         hint = @"Connect a WiCAN Pro v6 with the truck awake to read these values, or use Try Demo.";
     } else if (thisModule) {
@@ -2638,6 +2690,9 @@ static BOOL ModuleReadable(NSDictionary *module) {
                 (unsigned long)count, count == 1 ? @"identifier" : @"identifiers", raw];
     }
     self.moduleReadHint.stringValue = hint;
+    NSDictionary *setting = [self changeableSetting];
+    self.moduleChangeButton.hidden = ![self.moduleGroup.titleOfSelectedItem hasPrefix:@"Customize: "];
+    self.moduleChangeButton.enabled = setting && [self.state[@"WiCAN"] boolValue] && [self.state[@"Connected"] boolValue] && !busy;
     NSString *key = thisModule ? [NSString stringWithFormat:@"%@|%@", read[@"Time"], read[@"Done"]] : @"";
     if (![key isEqualToString:self.renderedModuleRead]) {
         self.renderedModuleRead = key;
@@ -3374,6 +3429,12 @@ static BOOL ModuleReadable(NSDictionary *module) {
             FullWidth(content, Stack(NSUserInterfaceLayoutOrientationHorizontal, 10, @[name, Note(String(code[@"Status"]))]));
             NSString *detail = String(code[@"Detail"]);
             if (detail.length) FullWidth(content, Note(detail));
+            NSArray *frame = Items(code[@"FreezeFrame"]);
+            if (frame.count) {
+                NSTextField *lines = Note([@"Freeze frame\n" stringByAppendingString:[frame componentsJoinedByString:@"\n"]]);
+                lines.font = [NSFont monospacedSystemFontOfSize:11 weight:NSFontWeightRegular];
+                FullWidth(content, lines);
+            }
         }
         FullWidth(self.rows, Card(content));
     }

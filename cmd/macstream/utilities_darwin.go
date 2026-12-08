@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"macstream/internal/diag"
+	"macstream/internal/wican"
 )
 
 type clearResult struct {
@@ -68,9 +69,17 @@ func clearCodes(session diag.Session, targets []diag.Module) []clearResult {
 			name = "Powertrain ECU"
 		}
 		result := clearResult{Module: name, Address: m.Address, Result: "Cleared"}
-		address, err := parseAddress(m.Address)
-		if err == nil {
-			err = session.ClearCodes(address)
+		var err error
+		bus, routed := unwrap(session.Bus).(*wican.Client)
+		if c, ok := checkModuleAt(m.Address); ok && routed {
+			if err = session.EngineOff(); err == nil {
+				err = bus.ClearRouteCodes(c.Route)
+			}
+		} else {
+			var address uint32
+			if address, err = parseAddress(m.Address); err == nil {
+				err = session.ClearCodes(address)
+			}
 		}
 		if err != nil {
 			result.Result = "Not cleared: " + err.Error()

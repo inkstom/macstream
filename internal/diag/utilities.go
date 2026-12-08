@@ -66,11 +66,19 @@ func (s Session) Voltage() (float64, error) {
 // ErrEngineRunning stops a code clear; the caller shows it as the reason.
 var ErrEngineRunning = errors.New("the engine is running")
 
+// EngineOff refuses with ErrEngineRunning while the powertrain ECU reports engine speed.
+func (s Session) EngineOff() error {
+	if rpm, err := s.ReadSignal(Signals[0]); err == nil && rpm > 0 {
+		return fmt.Errorf("%w (%.0f rpm). Turn it off, leave the ignition on and try again", ErrEngineRunning, rpm)
+	}
+	return nil
+}
+
 // ClearCodes erases trouble codes in one module: OBD-II mode 04 for the session's powertrain ECU,
 // UDS 0x14 for all DTC groups elsewhere. It refuses while the powertrain ECU reports engine speed.
 func (s Session) ClearCodes(address uint32) error {
-	if rpm, err := s.ReadSignal(Signals[0]); err == nil && rpm > 0 {
-		return fmt.Errorf("%w (%.0f rpm). Turn it off, leave the ignition on and try again", ErrEngineRunning, rpm)
+	if err := s.EngineOff(); err != nil {
+		return err
 	}
 	request := []byte{0x14, 0xFF, 0xFF, 0xFF}
 	if address == s.Address {

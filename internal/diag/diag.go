@@ -17,7 +17,8 @@ type Bus interface {
 
 type Code struct {
 	Code, Status string
-	Detail       string // structural meaning from the code format; MacStream adds Toyota's name for 2023 Tundra modules
+	Detail       string   // structural meaning from the code format; MacStream adds Toyota's name for 2023 Tundra modules
+	FreezeFrame  []string `json:",omitempty"` // readings the module stored with the code, one "Label: value" per line
 }
 
 type Module struct {
@@ -124,17 +125,15 @@ func (s Session) powertrain(mode byte, name string) Module {
 	if err == nil {
 		m.Codes, err = parseOBDCodes(reply, mode, !s.KLine, name)
 	}
-	m.Result = result(m.Codes, err)
+	m.Result = Result(m.Codes, err)
 	return m
 }
 
 func (s Session) Scan(report func(Module)) {
-	report(s.powertrain(0x03, "Stored powertrain codes"))
-	report(s.powertrain(0x07, "Pending powertrain codes"))
+	s.ScanPowertrain(report)
 	if s.KLine {
 		return
 	}
-	report(s.powertrain(0x0A, "Permanent powertrain codes"))
 	// shortcut: fixed Toyota CAN address candidates, use a vehicle-specific map when available.
 	for _, ecu := range []struct {
 		name    string
@@ -148,14 +147,24 @@ func (s Session) Scan(report func(Module)) {
 		m := Module{Name: ecu.name, Address: fmt.Sprintf("0x%03X", ecu.address)}
 		reply, err := s.Bus.Request(ecu.address, 0x19, 0x02, 0xFF)
 		if err == nil {
-			m.Codes, err = parseUDSCodes(reply)
+			m.Codes, err = ParseUDSCodes(reply)
 		}
-		m.Result = result(m.Codes, err)
+		m.Result = Result(m.Codes, err)
 		report(m)
 	}
 }
 
-func result(codes []Code, err error) string {
+// ScanPowertrain reads the OBD-II stored, pending and, on CAN, permanent code lists.
+func (s Session) ScanPowertrain(report func(Module)) {
+	report(s.powertrain(0x03, "Stored powertrain codes"))
+	report(s.powertrain(0x07, "Pending powertrain codes"))
+	if !s.KLine {
+		report(s.powertrain(0x0A, "Permanent powertrain codes"))
+	}
+}
+
+// Result is a module's one-line scan outcome.
+func Result(codes []Code, err error) string {
 	if err != nil {
 		return err.Error()
 	}
@@ -188,13 +197,14 @@ func parseOBDCodes(reply []byte, mode byte, can bool, status string) ([]Code, er
 	for i := 0; i < len(data); i += 2 {
 		if data[i] != 0 || data[i+1] != 0 {
 			code := DTC(data[i], data[i+1])
-			codes = append(codes, Code{code, status, describe(code)})
+			codes = append(codes, Code{Code: code, Status: status, Detail: describe(code)})
 		}
 	}
 	return codes, nil
 }
 
-func parseUDSCodes(reply []byte) ([]Code, error) {
+// ParseUDSCodes reads a 0x59 0x02 reply to a read-codes-by-status request.
+func ParseUDSCodes(reply []byte) ([]Code, error) {
 	data, err := payload(reply, []byte{0x59, 0x02}, 1)
 	if err != nil {
 		return nil, err
@@ -212,9 +222,9 @@ func parseUDSCodes(reply []byte) ([]Code, error) {
 			detail += fmt.Sprintf(" · failure type 0x%02X, %s", data[i+2], category)
 		}
 		codes = append(codes, Code{
-			fmt.Sprintf("%02X%02X%02X", data[i], data[i+1], data[i+2]),
-			fmt.Sprintf("UDS status 0x%02X%s", status, statusFlags(status)),
-			detail,
+			Code:   fmt.Sprintf("%02X%02X%02X", data[i], data[i+1], data[i+2]),
+			Status: fmt.Sprintf("UDS status 0x%02X%s", status, statusFlags(status)),
+			Detail: detail,
 		})
 	}
 	return codes, nil
