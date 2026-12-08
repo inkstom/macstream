@@ -77,6 +77,7 @@ type viewState struct {
 	MonitorTests                            []diag.MonitorTest
 	MonitorTestsError, MonitorTestsTime     string
 	Calibrations                            []diag.Calibration
+	Fuel                                    *fuelTrip `json:",omitempty"` // running fuel economy trip, fed by Live Data
 	CalibrationsError, CalibrationsTime     string
 	ClearResults                            []clearResult
 	BusCheck                                []busFrame
@@ -476,10 +477,20 @@ func runDiagnostics() {
 					state.Busy = false
 				}
 				state.Live = state.Connected && len(signals) > 0 && !state.Live
+				if state.Fuel != nil {
+					state.Fuel.last = time.Time{} // a paused stretch isn't part of the trip
+				}
 				if state.Live {
 					sample(session, signals, state.Signals)
 					state.Samples++
+					updateFuel(session, signals, &state)
 				}
+			case "fuel-trip":
+				// Starts a new trip, or resets the running one; it accumulates while Live Data samples.
+				if !state.Connected || state.Busy || (!state.WiCAN && !state.Demo) {
+					continue
+				}
+				state.Fuel = &fuelTrip{}
 			case "read-body":
 				bus, ok := unwrap(session.Bus).(*wican.Client)
 				if !ok {
@@ -787,6 +798,7 @@ func runDiagnostics() {
 				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
 				state.MonitorTests, state.MonitorTestsError, state.MonitorTestsTime = nil, "", ""
 				state.Calibrations, state.CalibrationsError, state.CalibrationsTime = nil, "", ""
+				state.Fuel = nil
 				state.CustomizeReads, state.DemoSettings = nil, nil
 				state.MechanicalWindowClose = nil
 				state.DemoAppliedSetting, state.ActiveTestResult = "", ""
@@ -817,6 +829,7 @@ func runDiagnostics() {
 			if state.Live {
 				sample(session, signals, state.Signals)
 				state.Samples++
+				updateFuel(session, signals, &state)
 				for i, signal := range signals {
 					if signal.PID == 0x42 && state.Signals[i].History != nil {
 						state.Voltage = state.Signals[i].Reading + " V"
