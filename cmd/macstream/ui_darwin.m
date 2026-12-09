@@ -3727,41 +3727,50 @@ static BOOL ModuleReadable(NSDictionary *module) {
     NSButton *start = [NSButton buttonWithTitle:fuel.count ? @"Reset Trip" : @"Start Trip" target:self action:@selector(startFuelTrip:)];
     start.enabled = ![state[@"Busy"] boolValue];
     NSStackView *card = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
-    FullWidth(card, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Fuel economy"), Spacer(), start]));
-    if (!fuel.count) {
-        FullWidth(card, Note(@"Select Start Trip to work out fuel economy while Live Data runs, from engine speed, vehicle speed and "
-                              "the engine's injection volume, the way Techstream's Fuel Consumption monitor does."));
-        FullWidth(self.rows, Card(card));
-        return;
+    FullWidth(card, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Fuel"), Spacer(), start]));
+    NSString *(^both)(NSString *, NSString *) = ^NSString *(NSString *imperial, NSString *metric) {
+        return [NSString stringWithFormat:@"%@ · %@", imperial, metric];
+    };
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSDictionary *signal in Items(state[@"Signals"])) {
+        NSNumber *level = [Items(signal[@"History"]) lastObject];
+        if (![String(signal[@"Name"]) isEqualToString:@"Fuel level"] || !level) continue;
+        double gallons = 32.2 * level.doubleValue / 100; // Toyota's 2023 Tundra Limited tank
+        [rows addObject:@[@"Fuel level", [NSString stringWithFormat:@"%.0f%%", level.doubleValue]]];
+        [rows addObject:@[@"Fuel left", both([NSString stringWithFormat:@"%.1f gal", gallons],
+                                             [NSString stringWithFormat:@"%.1f L", gallons * 3.785411784])]];
     }
-    BOOL miles = [[NSUserDefaults.standardUserDefaults stringForKey:@"SpeedUnit"] isEqualToString:@"mph"];
     double km = [fuel[@"Km"] doubleValue], litres = [fuel[@"Litres"] doubleValue], seconds = [fuel[@"Seconds"] doubleValue];
     NSString *(^economy)(double, double) = ^NSString *(double k, double l) {
         if (l <= 0) return @"—";
-        return miles ? [NSString stringWithFormat:@"%.1f mpg", k / l * 2.352145833] : [NSString stringWithFormat:@"%.1f km/L", k / l];
+        return both([NSString stringWithFormat:@"%.1f mpg", k / l * 2.352145833], [NSString stringWithFormat:@"%.1f km/L", k / l]);
     };
     long whole = (long)seconds;
-    NSArray *rows = @[
+    if (fuel.count) [rows addObjectsFromArray:@[
         @[@"Current economy", economy([fuel[@"IntervalKm"] doubleValue], [fuel[@"IntervalLitres"] doubleValue])],
         @[@"Trip average", economy(km, litres)],
-        @[@"Distance", miles ? [NSString stringWithFormat:@"%.2f mi", km / 1.609344] : [NSString stringWithFormat:@"%.2f km", km]],
-        @[@"Fuel used", miles ? [NSString stringWithFormat:@"%.3f gal", litres / 3.785411784] : [NSString stringWithFormat:@"%.3f L", litres]],
-        @[@"Average speed", seconds > 0 ? (miles ? [NSString stringWithFormat:@"%.0f mph", km / 1.609344 / seconds * 3600]
-                                                 : [NSString stringWithFormat:@"%.0f km/h", km / seconds * 3600]) : @"—"],
+        @[@"Distance", both([NSString stringWithFormat:@"%.2f mi", km / 1.609344], [NSString stringWithFormat:@"%.2f km", km])],
+        @[@"Fuel used", both([NSString stringWithFormat:@"%.3f gal", litres / 3.785411784], [NSString stringWithFormat:@"%.3f L", litres])],
+        @[@"Average speed", seconds > 0 ? both([NSString stringWithFormat:@"%.0f mph", km / 1.609344 / seconds * 3600],
+                                               [NSString stringWithFormat:@"%.0f km/h", km / seconds * 3600]) : @"—"],
         @[@"Time stopped", seconds > 0 ? [NSString stringWithFormat:@"%.0f%%", [fuel[@"StoppedSeconds"] doubleValue] / seconds * 100] : @"—"],
         @[@"Trip time", [NSString stringWithFormat:@"%ld:%02ld:%02ld", whole / 3600, whole / 60 % 60, whole % 60]],
         @[@"Injection volume, cylinder 1", [NSString stringWithFormat:@"%.3f ml", [fuel[@"Injection"] doubleValue]]],
-    ];
+    ]];
     for (NSArray *row in rows) {
         NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[
-            Label(row[0], 13, NSFontWeightRegular, NSColor.labelColor), Spacer(), ValueCell(row[1], 140, NO)]);
+            Label(row[0], 13, NSFontWeightRegular, NSColor.labelColor), Spacer(), ValueCell(row[1], 220, NO)]);
         [line.heightAnchor constraintEqualToConstant:22].active = YES;
         FullWidth(card, line);
     }
     NSString *error = String(fuel[@"Error"]);
     if (error.length) FullWidth(card, Note(error));
-    FullWidth(card, Note(@"Counts only while Live Data runs. Injection volume is the fuel for 10 injections in cylinder 1, "
-                          "multiplied over the six cylinders. Not yet checked against a fill-up or Techstream on this truck."));
+    FullWidth(card, Note(fuel.count ? @"Counts only while Live Data runs. Injection volume is the fuel for 10 injections in cylinder 1, "
+                                       "multiplied over the six cylinders. Not yet checked against a fill-up or Techstream on this truck."
+                                    : @"Select Start Trip to work out fuel economy while Live Data runs, from engine speed, vehicle speed and "
+                                       "the engine's injection volume, the way Techstream's Fuel Consumption monitor does."));
+    if (rows.count && [rows[0][0] isEqualToString:@"Fuel level"])
+        FullWidth(card, Note(@"Fuel left is the engine ECU's fuel level times the 32.2-gallon tank Toyota lists for the 2023 Limited."));
     FullWidth(self.rows, Card(card));
 }
 
