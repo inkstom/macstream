@@ -19,6 +19,7 @@ type activeTest struct {
 	Field    int // the status field's index in the module's catalog fields
 	Label    string
 	DID      string
+	Levels   int `json:",omitempty"` // the highest level a level test takes; 0 for an OFF/ON test
 	on       byte
 }
 
@@ -34,7 +35,7 @@ type activeTestRun struct {
 // activeTestLimit bounds every test: MacStream hands the output back after this long even if nobody presses Stop.
 const activeTestLimit = 15 * time.Second
 
-// lowRiskTests are the Techstream Active Tests MacStream offers: lamps, indicators and heaters. Tests that move
+// lowRiskTests are the Techstream Active Tests MacStream offers: lamps, indicators, heaters and the front blower. Tests that move
 // something (windows, roof, shades, tailgate, running boards, wipers, mirrors, dampers), sound (horn, siren, buzzers),
 // unlock, or drive refrigerant, coolant or high-voltage parts are left out until the command format is proven on the truck.
 var lowRiskTests = map[string][]string{
@@ -63,6 +64,12 @@ var loadActiveTests = sync.OnceValue(func() []activeTest {
 	for _, category := range []int{449, 450} {
 		module := loadModules()[category]
 		for i, f := range module.Fields {
+			// The front blower takes a speed level. 0–31 is Toyota's service-manual range; the ECU refuses a level it doesn't accept.
+			if category == 450 && f.DID == "0x2801" && f.Label == "Blower Level" && f.Kind == 2 &&
+				(len(tests) == 0 || tests[len(tests)-1].DID != f.DID) {
+				tests = append(tests, activeTest{Module: module.Name, Category: category, Field: i, Label: f.Label, DID: f.DID, Levels: 31})
+				continue
+			}
 			if !lowRisk(module.Name, f.Label) || !strings.HasPrefix(f.DID, "0x28") || f.Kind != 1 ||
 				len(f.Bits) != 2 || f.Bits[0] != 0 || f.Bits[1] != 7 || len(f.States) != 2 {
 				continue
@@ -95,8 +102,9 @@ func stateCode(f moduleField, label string) (byte, bool) {
 	return 0, false
 }
 
-// startActiveTest checks the truck is stopped, switches the test's output on and reads its status field back.
-func startActiveTest(session diag.Session, bus *wican.Client, index int) activeTestRun {
+// startActiveTest checks the truck is stopped, switches the test's output on (or to level, for a level test) and reads
+// its status field back.
+func startActiveTest(session diag.Session, bus *wican.Client, index, level int) activeTestRun {
 	run := activeTestRun{Test: index}
 	tests := loadActiveTests()
 	if index < 0 || index >= len(tests) {
@@ -104,6 +112,14 @@ func startActiveTest(session diag.Session, bus *wican.Client, index int) activeT
 		return run
 	}
 	test := tests[index]
+	state := test.on
+	if test.Levels > 0 {
+		if level < 0 || level > test.Levels {
+			run.Error = fmt.Sprintf("%s takes a level from 0 to %d.", test.Label, test.Levels)
+			return run
+		}
+		state = byte(level)
+	}
 	speed, err := session.ReadSignal(diag.Signals[1])
 	switch {
 	case err != nil:
@@ -115,12 +131,15 @@ func startActiveTest(session diag.Session, bus *wican.Client, index int) activeT
 	}
 	route, _ := wican.RouteOf(wican.SignalECU(test.Module))
 	id, _ := strconv.ParseUint(strings.TrimPrefix(test.DID, "0x"), 16, 16)
-	if err := bus.StartActiveTest(route, uint16(id), []byte{test.on}); err != nil {
+	if err := bus.StartActiveTest(route, uint16(id), []byte{state}); err != nil {
 		run.Error = fmt.Sprintf("%s refused the test: %v", test.Module, err)
 		run.Readback = readActiveTestStatus(bus, test)
 		return run
 	}
 	run.Running, run.Status = true, "ON"
+	if test.Levels > 0 {
+		run.Status = fmt.Sprintf("Level %d", level)
+	}
 	run.Ends = time.Now().Add(activeTestLimit).Format(time.RFC3339)
 	run.Readback = readActiveTestStatus(bus, test)
 	return run
@@ -152,5 +171,9 @@ func readActiveTestStatus(bus *wican.Client, test activeTest) string {
 		status, _ := readStatus(data, err)
 		return status
 	}
-	return decodeField(loadModules()[test.Category].Fields[test.Field], data)
+	value := decodeField(loadModules()[test.Category].Fields[test.Field], data)
+	if test.Levels > 0 {
+		return strings.TrimPrefix(value, "Raw ") // the catalog gives the blower level no unit
+	}
+	return value
 }

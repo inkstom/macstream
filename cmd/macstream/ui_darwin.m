@@ -513,6 +513,7 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSSlider *demoBlower;
 @property NSTextField *blowerLevel;
 @property NSTextField *blowerHint;
+@property NSButton *blowerRun;
 @property NSButton *evidenceRead;
 @property NSPopUpButton *evidenceShare;
 @property NSTextField *evidenceSummary;
@@ -1369,8 +1370,25 @@ static Dashboard *dashboard;
 - (void)changeDemoBlower:(NSSlider *)sender {
     NSInteger level = (NSInteger)(sender.doubleValue + 0.5);
     sender.integerValue = level;
+    if (![self.state[@"Demo"] boolValue]) { // on the truck the slider only picks the level Run sends
+        self.blowerLevel.stringValue = [NSString stringWithFormat:@"%ld / 31", (long)level];
+        return;
+    }
     NSString *value = [NSString stringWithFormat:@"%ld", (long)level];
     macstream_action("demo-blower", "", "", "", (char *)value.UTF8String);
+}
+- (NSInteger)blowerTestIndex {
+    for (NSUInteger i = 0; i < self.activeTests.count; i++)
+        if ([self.activeTests[i][@"Levels"] integerValue]) return i;
+    return -1;
+}
+- (void)runBlowerTest:(id)sender {
+    if ([Fields(self.state[@"ActiveTest"])[@"Running"] boolValue]) {
+        macstream_action("active-test-stop", "", "", "", "");
+        return;
+    }
+    NSString *value = [NSString stringWithFormat:@"%ld:%ld", (long)self.blowerTestIndex, (long)self.demoBlower.integerValue];
+    if (self.blowerTestIndex >= 0) macstream_action("active-test-start", "", "", "", (char *)value.UTF8String);
 }
 
 
@@ -1858,6 +1876,7 @@ static Dashboard *dashboard;
     self.truckTest.accessibilityLabel = @"Active Test";
     for (NSUInteger i = 0; i < self.activeTests.count; i++) {
         NSDictionary *test = self.activeTests[i];
+        if ([test[@"Levels"] integerValue]) continue; // the front blower card runs level tests
         [self.truckTest addItemWithTitle:[NSString stringWithFormat:@"%@ — %@", test[@"Module"], test[@"Label"]]];
         self.truckTest.lastItem.representedObject = @(i);
     }
@@ -1890,7 +1909,8 @@ static Dashboard *dashboard;
     FullWidth(blower, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
         Label(@"Front blower", 16, NSFontWeightSemibold, NSColor.labelColor), Spacer(), self.blowerLevel
     ]));
-    FullWidth(blower, self.demoBlower);
+    self.blowerRun = [NSButton buttonWithTitle:@"Run for 15 s" target:self action:@selector(runBlowerTest:)];
+    FullWidth(blower, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[self.demoBlower, self.blowerRun]));
     self.blowerHint = Note(@"");
     FullWidth(blower, self.blowerHint);
 
@@ -2755,7 +2775,8 @@ static BOOL ModuleReadable(NSDictionary *module) {
     self.truckTest.enabled = connected && !testing && !busy;
     self.truckTestRun.enabled = connected && (testing || !busy);
     self.truckTestRun.title = testing ? @"Stop" : @"Run for 15 s";
-    if (testing && index != [self.truckTest.selectedItem.representedObject integerValue]) [self.truckTest selectItemAtIndex:index];
+    NSInteger item = [self.truckTest indexOfItemWithRepresentedObject:@(index)];
+    if (testing && item >= 0) [self.truckTest selectItemAtIndex:item];
     NSString *readback = String(run[@"Readback"]);
     ShowChip(self.truckTestState, testing ? @"ON" : readback.length && !String(run[@"Error"]).length ? readback : run.count ? @"NOT RUN" : @"READY");
     NSString *name = test ? [NSString stringWithFormat:@"%@ %@", test[@"Module"], test[@"Label"]] : @"";
@@ -2786,7 +2807,13 @@ static BOOL ModuleReadable(NSDictionary *module) {
     [self updateModuleRead];
     self.tundraSession.stringValue = demo ? @"SIMULATED VEHICLE" : connected ? @"WiCAN" : @"OFFLINE";
     self.bodyRead.enabled = self.openingsRead.enabled = connected && !busy;
-    self.demoLampTest.enabled = self.demoBlower.enabled = demo && !busy;
+    NSDictionary *run = Fields(self.state[@"ActiveTest"]);
+    BOOL testing = [run[@"Running"] boolValue], blowerTest = run.count && [run[@"Test"] integerValue] == self.blowerTestIndex;
+    self.demoLampTest.enabled = demo && !busy;
+    self.demoBlower.enabled = (demo || connected) && !busy && !testing;
+    self.blowerRun.hidden = !connected;
+    self.blowerRun.enabled = connected && (testing ? blowerTest : !busy);
+    self.blowerRun.title = testing && blowerTest ? @"Stop" : @"Run for 15 s";
     BOOL running = [self.state[@"DemoLampRunning"] boolValue];
     self.demoLampTest.title = running ? @"Stop Lamp Test" : @"Run Lamp Test";
     NSString *test = String(self.state[@"ActiveTestResult"]);
@@ -2797,9 +2824,17 @@ static BOOL ModuleReadable(NSDictionary *module) {
         : test.length ? @"Simulated lamp returned to normal control." : @"Runs for three seconds. You can stop it early.";
     [self updateTruckTest:connected busy:busy];
     NSInteger level = [self.state[@"DemoBlowerLevel"] integerValue];
-    if (self.demoBlower.doubleValue != level) self.demoBlower.integerValue = level;
-    self.blowerLevel.stringValue = demo ? [NSString stringWithFormat:@"%ld / 31", (long)level] : @"— / 31";
+    if (demo && self.demoBlower.doubleValue != level) self.demoBlower.integerValue = level;
+    NSString *readback = String(run[@"Readback"]);
+    self.blowerLevel.stringValue = demo ? [NSString stringWithFormat:@"%ld / 31", (long)level]
+        : connected ? [NSString stringWithFormat:@"%ld / 31", (long)self.demoBlower.integerValue] : @"— / 31";
     self.blowerHint.stringValue = demo ? @"Moves the simulated blower through 32 discrete levels."
+        : connected && blowerTest && testing ? [NSString stringWithFormat:@"The A/C ECU reads blower level %@. It returns to the truck at %@, or press Stop.",
+                                                readback, DisplayTime(String(run[@"Ends"]))]
+        : connected && blowerTest && String(run[@"Error"]).length ? String(run[@"Error"])
+        : connected && blowerTest ? [NSString stringWithFormat:@"%@. The A/C ECU reads blower level %@ now that the truck has control again.", run[@"Status"], readback]
+        : connected ? @"Pick a level from 0 (off) to 31, then Run. MacStream checks the truck is stopped and hands the blower back after 15 seconds. "
+                       "0–31 is Toyota's service-manual range; the A/C ECU refuses a level it doesn't accept."
         : @"Techstream range 0–31. Try Demo to adjust the simulated blower.";
     NSString *hint = busy ? @"Waiting for diagnostics…" : connected ? @"Ready to read."
         : @"Connect a WiCAN Pro v6 to read the four door locks, power rear glass and manual headlight switch, or use Try Demo.";

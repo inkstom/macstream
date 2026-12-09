@@ -590,15 +590,17 @@ func runDiagnostics() {
 					state.ModuleRead = &updated
 				}
 				state.Busy = false
-			case "active-test-start": // address: the test's index in macstream_active_tests
+			case "active-test-start": // address: the test's index in macstream_active_tests, then ":level" for a level test
 				bus, _ := unwrap(session.Bus).(*wican.Client)
-				index, err := strconv.Atoi(a.address)
+				indexText, levelText, _ := strings.Cut(a.address, ":")
+				index, err := strconv.Atoi(indexText)
+				level, _ := strconv.Atoi(levelText)
 				if !state.Connected || bus == nil || state.Busy || err != nil || state.ActiveTest != nil && state.ActiveTest.Running {
 					continue
 				}
 				state.Busy = true
 				publish(state)
-				run := startActiveTest(session, bus, index)
+				run := startActiveTest(session, bus, index, level)
 				state.ActiveTest, state.Busy = &run, false
 				if run.Running {
 					keepAlive = time.NewTicker(2 * time.Second)

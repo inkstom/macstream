@@ -30,8 +30,11 @@ func TestActiveTestList(t *testing.T) {
 			t.Errorf("%s is offered", risky)
 		}
 	}
-	if len(tests) != 73 { // 50 Main Body lamps and indicators, 23 A/C heaters and blowers
-		t.Errorf("%d tests, want 73", len(tests))
+	if blower := labels["Air Conditioner|Blower Level"]; blower.DID != "0x2801" || blower.Levels != 31 {
+		t.Errorf("blower = %+v", blower)
+	}
+	if len(tests) != 74 { // 50 Main Body lamps and indicators, 23 A/C heaters and seat blowers, the front blower
+		t.Errorf("%d tests, want 74", len(tests))
 	}
 }
 
@@ -76,10 +79,10 @@ func TestStartActiveTest(t *testing.T) {
 			index = i
 		}
 	}
-	if run := startActiveTest(diag.Session{Bus: speedBus{12}, Address: 0x7E0}, bus, index); run.Running || !strings.Contains(run.Error, "12 km/h") || len(cmds) != 0 {
+	if run := startActiveTest(diag.Session{Bus: speedBus{12}, Address: 0x7E0}, bus, index, 0); run.Running || !strings.Contains(run.Error, "12 km/h") || len(cmds) != 0 {
 		t.Fatalf("moving truck: %+v, sent %v", run, cmds)
 	}
-	run := startActiveTest(diag.Session{Bus: speedBus{0}, Address: 0x7E0}, bus, index)
+	run := startActiveTest(diag.Session{Bus: speedBus{0}, Address: 0x7E0}, bus, index, 0)
 	if !run.Running || run.Readback != "ON" || run.Error != "" || run.Ends == "" {
 		t.Fatalf("start = %+v", run)
 	}
@@ -91,6 +94,45 @@ func TestStartActiveTest(t *testing.T) {
 		t.Fatalf("stop = %+v", run)
 	}
 	if got := strings.Join(cmds, " "); got != "1003 2F28200301 222820 3E00 2F282000 1001 222820" {
+		t.Fatalf("commands %s", got)
+	}
+}
+
+func TestStartBlowerLevel(t *testing.T) {
+	var cmds []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/info" {
+			io.WriteString(w, `{"device_type":"wican_pro","fw_version":"6.0.0-beta.5"}`)
+			return
+		}
+		var request map[string]string
+		json.NewDecoder(r.Body).Decode(&request)
+		cmds = append(cmds, request["cmd"])
+		replies := map[string]string{
+			"1003": "7CC 06 50 03 00 32 01 F4", "2F2801030C": "7CC 05 6F 28 01 03 0C", "222801": "7CC 04 62 28 01 0C",
+		}
+		io.WriteString(w, `{"ok":true,"raw":"`+replies[request["cmd"]]+`"}`)
+	}))
+	defer server.Close()
+	bus, err := wican.Open(server.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := -1
+	for i, test := range loadActiveTests() {
+		if test.Label == "Blower Level" {
+			index = i
+		}
+	}
+	parked := diag.Session{Bus: speedBus{0}, Address: 0x7E0}
+	if run := startActiveTest(parked, bus, index, 32); run.Running || !strings.Contains(run.Error, "0 to 31") || len(cmds) != 0 {
+		t.Fatalf("level 32: %+v, sent %v", run, cmds)
+	}
+	run := startActiveTest(parked, bus, index, 12)
+	if !run.Running || run.Status != "Level 12" || run.Readback != "12" || run.Error != "" {
+		t.Fatalf("level 12 = %+v", run)
+	}
+	if got := strings.Join(cmds, " "); got != "1003 2F2801030C 222801" {
 		t.Fatalf("commands %s", got)
 	}
 }

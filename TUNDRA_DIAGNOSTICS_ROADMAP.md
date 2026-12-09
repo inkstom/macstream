@@ -50,4 +50,4 @@ The searched projects provide useful parsers, read definitions and OEM examples.
 3. Read the value immediately, then again after reconnecting. Confirm the physical behavior and restore the recorded baseline. A mismatch, loss of communication, or declined request leaves the outcome unconfirmed and calls for checking the current value before retrying.
 4. For the timed lamp Active Test, verify start, explicit stop and automatic return to normal separately. Keep service controls in MacStream and publish independently verified state to Home Assistant.
 
-MacStream exercises the lamp timer and the 0–31 front-blower slider in Demo. **Customize** has selectable values and an explicit Demo apply step. The WiCAN vehicle path can probe Main Body preferences for comparison with the OEM settings.
+MacStream exercises the lamp timer and the 0–31 front-blower slider in Demo. On WiCAN, the same slider sets the level for a 15-second blower Active Test on the truck. **Customize** has selectable values and an explicit Demo apply step. The WiCAN vehicle path can probe Main Body preferences for comparison with the OEM settings.
