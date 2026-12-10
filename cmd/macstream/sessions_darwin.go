@@ -15,7 +15,7 @@ import (
 	"macstream/internal/diag"
 )
 
-// savedSession is one health check, Signal Map read or evidence run, stored as JSON in sessionDir.
+// savedSession is one health check, Signal Map read, evidence run or identifier discovery, stored as JSON in sessionDir.
 type savedSession struct {
 	File         string `json:",omitempty"` // filled in when listed or loaded, never stored
 	Summary      string `json:",omitempty"` // filled in when listed
@@ -30,7 +30,7 @@ type savedSession struct {
 	Rows         []evidenceReading `json:",omitempty"`
 }
 
-var sessionTitles = map[string]string{"scan": "Health Check", "signal-map": "Signal Map", "evidence": "ECU Evidence"}
+var sessionTitles = map[string]string{"scan": "Health Check", "signal-map": "Signal Map", "evidence": "ECU Evidence", "discovery": "Identifier Discovery"}
 
 // sessionDir is a variable so tests can use a temporary folder.
 var sessionDir = func() (string, error) {

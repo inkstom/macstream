@@ -62,6 +62,7 @@ The WiCAN-only reads (Main Body, Signal Map, Customize) are now logged too: each
 | Readiness monitors (mode 01 PID 01) | Done. **Utilities** shows the check engine lamp, the emissions code count and each supported monitor as **COMPLETE** or **INCOMPLETE**. |
 | CAN bus check | Done. **Utilities → Listen 10 Seconds** reads the WiCAN CAN monitor (`/ws/can` on the connected adapter's address) and lists frames, rate and changing bytes per ID. Nothing is sent on the bus. The demo uses simulated traffic. Not tried over Wi-Fi yet; the USB address was the only one tested before. |
 | Active tests on the truck | Built. **Truck tests** offers 73 lamp, indicator and heater tests, and **Front blower** runs the A/C blower at a chosen level from 0 to 31. Each checks the truck is stopped, has a Stop button and ends after 15 seconds. Each still needs a first run on the truck with a person watching. |
+| Identifier discovery | Built. **Utilities → Identifier discovery** sweeps service 0x22 over a hex range in one module and lists identifiers missing from the Techstream catalog, saved to Saved Data. Not run on the truck yet, so the read rate per second is unknown. |
 | Battery and module voltage monitor | Done. Control module voltage (PID 0x42) is read on connecting, before each health check and code clear, and with every Live Data sample. It shows in the status bar and on **Utilities**, in orange below 12 V or above 15 V. |
 
 ## Polish to finish along the way

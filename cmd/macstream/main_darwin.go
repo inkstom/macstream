@@ -83,6 +83,7 @@ type viewState struct {
 	BusCheck                                []busFrame
 	BusCheckTime, BusCheckError             string
 	BusCheckSeconds                         int
+	Discovery                               *discoveryRun     `json:",omitempty"`
 	Saved                                   map[string]string // kind → file of the latest saved session
 	SaveError                               string
 }
@@ -234,6 +235,10 @@ func macstream_about() *C.char {
 
 //export macstream_action
 func macstream_action(name, driver, path, port, address *C.char) {
+	if C.GoString(name) == "discover-stop" {
+		discoveryStop.Store(true)
+		return
+	}
 	select {
 	case actions <- action{C.GoString(name), C.GoString(driver), C.GoString(path), C.GoString(port), C.GoString(address)}:
 	default:
@@ -762,6 +767,28 @@ func runDiagnostics() {
 					state.BusCheckError = err.Error()
 				}
 				state.BusCheckTime, state.BusCheckSeconds, state.Busy = time.Now().Format(time.RFC3339), seconds, false
+			case "discover": // driver: module name; address: the hex range, from-to
+				bus, _ := unwrap(session.Bus).(*wican.Client)
+				if !state.Connected || state.Busy || (bus == nil && !state.Demo) {
+					continue
+				}
+				from, to, err := parseDiscoveryRange(a.address)
+				if err != nil {
+					state.Discovery = &discoveryRun{Module: a.driver, Error: err.Error()}
+					break
+				}
+				state.Busy, state.Live = true, false
+				state.Discovery = &discoveryRun{Module: a.driver, From: fmt.Sprintf("0x%04X", from), To: fmt.Sprintf("0x%04X", to),
+					Total: int(to-from) + 1, Running: true}
+				publish(state)
+				run := discover(bus, a.driver, from, to, signalMap, func(partial discoveryRun) {
+					state.Discovery = &partial
+					publish(state)
+				})
+				state.Discovery, state.Busy = &run, false
+				if run.Done > 0 {
+					record(&state, savedSession{Kind: "discovery", Time: run.Time, Rows: run.Rows})
+				}
 			case "read-vin":
 				if !state.Connected || session.KLine {
 					continue

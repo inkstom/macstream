@@ -8,7 +8,7 @@ It is a Python/QML general-purpose bus tool (about 170k lines). It has nothing T
 
 | Idea | Their file | Where in MacStream | Why |
 | --- | --- | --- | --- |
-| DID discovery sweep with NRC classification | `core/diagnostics/uds_scan.py` | Signal Map, new "Discover" action | Signal Map knows 239 records. A 0x22 sweep over a Main Body range finds the rest. Positive reply, 0x33 (locked) and 0x22/0x7F (wrong state or session) are flagged as interesting; 0x31 (out of range) is noise. Use 0x22 only. Their `READ_ONLY_SERVICES` list includes 0x10 and 0x27, which are not read-only. |
+| DID discovery sweep with NRC classification (**built**: Utilities → Identifier discovery) | `core/diagnostics/uds_scan.py` | Utilities | Signal Map knows 239 records. A 0x22 sweep over a Main Body range finds the rest. Positive reply, 0x33 (locked) and 0x22/0x7F (wrong state or session) are flagged as interesting; 0x31 (out of range) is noise. Use 0x22 only. Their `READ_ONLY_SERVICES` list includes 0x10 and 0x27, which are not read-only. |
 | Baseline vs action diff | `core/reverse/reactions.py` | Utilities CAN listen, Signal Map Read Again | Formalizes "change one thing, Read Again, Changes only": bits stable during baseline, changed during action, grouped into fields with before/after values. Small and portable. |
 | Repeated event markers | `core/reverse/markers.py` | Same | For lock/unlock or door cycles done several times, scores bits that flip at each mark. Stronger evidence than one diff for moving a PROBE record to VERIFIED. |
 | Counter and checksum detection | `core/reverse/checksums.py`, `bitstats.py` | CAN listen summary | Marks counter and checksum bytes so they are not shown as "changing data". Toyota frames commonly end in a sum checksum (see opendbc). |

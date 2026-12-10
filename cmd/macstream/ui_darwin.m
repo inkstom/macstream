@@ -229,7 +229,7 @@ static NSArray<NSDictionary *> *Pages(void) {
         @{@"title": @"Saved Data", @"symbol": @"clock.arrow.circlepath", @"tab": @5,
           @"summary": @"Past health checks, Signal Map reads and evidence runs. Compare two or export one.", @"keywords": @"history sessions saved compare export PDF CSV share report"},
         @{@"title": @"Utilities", @"symbol": @"wrench.and.screwdriver", @"tab": @6,
-          @"summary": @"Readiness monitors, emissions test results, calibration IDs, supply voltage and a passive CAN bus check.", @"keywords": @"readiness monitors emissions MIL check engine mode 06 test results limits pass fail calibration CVN software voltage battery CAN bus frames rate listen"},
+          @"summary": @"Readiness monitors, emissions test results, calibration IDs, supply voltage, a passive CAN bus check and identifier discovery.", @"keywords": @"readiness monitors emissions MIL check engine mode 06 test results limits pass fail calibration CVN software voltage battery CAN bus frames rate listen identifier discovery DID scan sweep find unlisted"},
         @{@"group": @"2023 Tundra"},
         @{@"title": @"Data List", @"symbol": @"list.bullet.rectangle", @"tab": @3, @"section": @0,
           @"summary": @"Main Body snapshot: door locks, rear glass and headlight switch.", @"keywords": @"door lock openings hood tailgate main body"},
@@ -562,6 +562,8 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSButton *clearApply;
 @property NSScrollView *utilitiesScroll;
 @property NSString *utilitiesKey; // the state the Utilities page was last built for
+@property NSPopUpButton *discoveryModule; // kept across Utilities rebuilds so the choice and range survive state updates
+@property NSTextField *discoveryFrom, *discoveryTo;
 @property NSScrollView *scroll;
 @property NSStackView *rows;
 @property NSInteger previousTab;
@@ -2949,6 +2951,80 @@ static BOOL ModuleReadable(NSDictionary *module) {
 - (void)readMonitorTests:(id)sender { [self send:@"monitor-tests"]; }
 - (void)readCalibrations:(id)sender { [self send:@"calibration-ids"]; }
 
+- (void)discoverIdentifiers:(id)sender {
+    if ([Fields(self.state[@"Discovery"])[@"Running"] boolValue]) {
+        macstream_action("discover-stop", "", "", "", "");
+        return;
+    }
+    NSString *range = [NSString stringWithFormat:@"%@-%@", Trimmed(self.discoveryFrom.stringValue), Trimmed(self.discoveryTo.stringValue)];
+    macstream_action("discover", (char *)self.discoveryModule.titleOfSelectedItem.UTF8String, "", "", (char *)range.UTF8String);
+}
+
+- (NSView *)discoveryCard:(BOOL)listen busy:(BOOL)busy {
+    if (!self.discoveryModule) {
+        self.discoveryModule = [NSPopUpButton new];
+        self.discoveryModule.accessibilityLabel = @"Module to search";
+        [self.discoveryModule.widthAnchor constraintEqualToConstant:220].active = YES;
+        [self.discoveryModule addItemsWithTitles:JSONItems(macstream_readable_modules())];
+        [self.discoveryModule selectItemWithTitle:@"Main Body"];
+        self.discoveryFrom = [NSTextField textFieldWithString:@"1000"];
+        self.discoveryTo = [NSTextField textFieldWithString:@"10FF"];
+        self.discoveryFrom.accessibilityLabel = @"First identifier, hex";
+        self.discoveryTo.accessibilityLabel = @"Last identifier, hex";
+        for (NSTextField *field in @[self.discoveryFrom, self.discoveryTo]) {
+            field.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+            [field.widthAnchor constraintEqualToConstant:60].active = YES;
+        }
+    }
+    NSDictionary *run = Fields(self.state[@"Discovery"]);
+    BOOL running = [run[@"Running"] boolValue];
+    NSButton *go = [NSButton buttonWithTitle:running ? @"Stop" : @"Find Identifiers" target:self action:@selector(discoverIdentifiers:)];
+    go.enabled = running || (listen && !busy);
+    self.discoveryModule.enabled = self.discoveryFrom.enabled = self.discoveryTo.enabled = !running;
+    NSStackView *card = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
+    FullWidth(card, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[CardTitle(@"Identifier discovery"), Spacer(),
+        self.discoveryModule, self.discoveryFrom, Label(@"to", 13, NSFontWeightRegular, NSColor.secondaryLabelColor), self.discoveryTo, go]));
+    NSArray *rows = Items(run[@"Rows"]);
+    NSMutableArray *unlisted = [NSMutableArray new];
+    for (NSDictionary *row in rows) if ([String(row[@"Detail"]) hasPrefix:@"Not in catalog"]) [unlisted addObject:row];
+    NSString *error = String(run[@"Error"]);
+    if (running) {
+        NSInteger done = [run[@"Done"] integerValue], total = [run[@"Total"] integerValue];
+        NSTimeInterval elapsed = -[[[NSISO8601DateFormatter new] dateFromString:String(run[@"Time"])] timeIntervalSinceNow];
+        NSString *left = done > 0 && elapsed > 1 ? [NSString stringWithFormat:@" · about %.0f min left", ceil((total - done) * elapsed / done / 60)] : @"";
+        FullWidth(card, Label([NSString stringWithFormat:@"Reading %ld of %ld from %@ with service 0x22 only%@ · %lu found",
+            (long)done, (long)total, run[@"Module"], left, (unsigned long)rows.count], 12, NSFontWeightRegular, NSColor.secondaryLabelColor));
+    } else if (String(run[@"Time"]).length) {
+        FullWidth(card, Label([NSString stringWithFormat:@"%@ %@–%@%@ · %ld read · %lu exist · %lu not in the Techstream catalog · %@",
+            run[@"Module"], run[@"From"], run[@"To"], String(run[@"Route"]).length ? [@" at " stringByAppendingString:run[@"Route"]] : @"",
+            (long)[run[@"Done"] integerValue], (unsigned long)rows.count, (unsigned long)unlisted.count, DisplayTime(String(run[@"Time"]))],
+            12, NSFontWeightRegular, NSColor.secondaryLabelColor));
+    }
+    if (error.length) FullWidth(card, Note(error));
+    if (!String(run[@"Time"]).length && !error.length) {
+        FullWidth(card, Note(listen ? @"Reads each identifier in the range from the chosen module with service 0x22 and lists the ones that exist "
+                                       "but aren't in Toyota's Techstream catalog. It never writes. Keep the ignition on; a run covers at most 4096 identifiers."
+                                    : @"Needs a WiCAN connection with the truck awake. Try Demo searches the records captured on this truck."));
+    }
+    NSUInteger shown = MIN(unlisted.count, (NSUInteger)100);
+    for (NSDictionary *row in [unlisted subarrayWithRange:NSMakeRange(0, shown)]) {
+        NSTextField *identifier = Label(String(row[@"Name"]), 13, NSFontWeightRegular, NSColor.labelColor);
+        identifier.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+        NSString *detail = [String(row[@"Detail"]) stringByReplacingOccurrencesOfString:@"Not in catalog · " withString:@""];
+        NSTextField *value = Label(detail, 13, NSFontWeightRegular, NSColor.labelColor);
+        value.font = [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular];
+        value.selectable = YES;
+        value.lineBreakMode = NSLineBreakByTruncatingTail;
+        value.toolTip = detail;
+        NSStackView *line = Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[identifier, ChipCell(String(row[@"Status"]), 90), value, Spacer()]);
+        [line.heightAnchor constraintEqualToConstant:22].active = YES;
+        FullWidth(card, line);
+    }
+    if (unlisted.count > shown) FullWidth(card, Note([NSString stringWithFormat:@"Showing the first %lu. Export the run from Saved Data for the rest.", (unsigned long)shown]));
+    if (rows.count && !running) FullWidth(card, Note(@"Saved Data keeps every identifier that exists, including the catalog ones, for comparing runs and exporting as CSV."));
+    return Card(card);
+}
+
 - (void)buildUtilitiesPage {
     self.utilitiesScroll = Scroller();
     self.utilitiesKey = nil;
@@ -2968,7 +3044,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
         state[@"Voltage"] ?: @"", state[@"Readiness"] ?: @"", state[@"ReadinessError"] ?: @"", state[@"ReadinessTime"] ?: @"",
         state[@"BusCheck"] ?: @"", state[@"BusCheckError"] ?: @"", state[@"BusCheckTime"] ?: @"",
         state[@"MonitorTests"] ?: @"", state[@"MonitorTestsError"] ?: @"", state[@"MonitorTestsTime"] ?: @"",
-        state[@"Calibrations"] ?: @"", state[@"CalibrationsError"] ?: @"", state[@"CalibrationsTime"] ?: @""];
+        state[@"Calibrations"] ?: @"", state[@"CalibrationsError"] ?: @"", state[@"CalibrationsTime"] ?: @"", state[@"Discovery"] ?: @""];
     NSString *key = shown.description;
     if ([key isEqualToString:self.utilitiesKey]) return;
     self.utilitiesKey = key;
@@ -3118,6 +3194,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
         FullWidth(bus, Note(@"Changing bytes are numbered from 0. An ID whose bytes never change may still carry meaning, such as a state that didn't change while listening."));
     }
     FullWidth(cards, Card(bus));
+    FullWidth(cards, [self discoveryCard:listen busy:busy]);
 
     NSRect oldBounds = self.utilitiesScroll.contentView.bounds;
     [self.host layoutSubtreeIfNeeded];
