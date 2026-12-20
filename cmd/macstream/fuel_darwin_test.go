@@ -29,7 +29,7 @@ func TestFuelTripMatchesTechstream(t *testing.T) {
 func TestUpdateFuelSkipsMissingInputs(t *testing.T) {
 	session := diag.Session{Bus: diag.NewDemo(), Address: 0x7E0}
 	signals := []diag.Signal{diag.Signals[0], diag.Signals[1]}
-	state := viewState{Fuel: &fuelTrip{}, Signals: []liveSignal{{History: []float64{2000}}, {}}}
+	state := viewState{Profile: "tundra", Fuel: &fuelTrip{}, Signals: []liveSignal{{History: []float64{2000}}, {}}}
 	updateFuel(session, signals, &state)
 	if state.Fuel.Error == "" || !state.Fuel.last.IsZero() {
 		t.Fatalf("missing speed accepted: %+v", state.Fuel)

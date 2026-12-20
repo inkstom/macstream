@@ -61,7 +61,7 @@ func parseAddress(text string) (uint32, error) {
 }
 
 // clearCodes clears each target in turn and stops at the first refusal, so a running engine stops them all.
-func clearCodes(session diag.Session, targets []diag.Module) []clearResult {
+func clearCodes(session diag.Session, targets []diag.Module, profile string) []clearResult {
 	var results []clearResult
 	for i, m := range targets {
 		name := m.Name
@@ -71,7 +71,9 @@ func clearCodes(session diag.Session, targets []diag.Module) []clearResult {
 		result := clearResult{Module: name, Address: m.Address, Result: "Cleared"}
 		var err error
 		bus, routed := unwrap(session.Bus).(*wican.Client)
-		if c, ok := checkModuleAt(m.Address); ok && routed {
+		if profile != "tundra" && profile != "other" && m.Address != fmt.Sprintf("0x%X", session.Address) {
+			err = errors.New("standard OBD-II only covers the powertrain")
+		} else if c, ok := checkModuleAt(m.Address); ok && routed && profile == "tundra" {
 			if err = session.EngineOff(); err == nil {
 				err = bus.ClearRouteCodes(c.Route)
 			}

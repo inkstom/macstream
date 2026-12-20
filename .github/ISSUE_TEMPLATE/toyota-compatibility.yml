@@ -1,0 +1,40 @@
+name: Toyota compatibility report
+description: Tell us what worked or failed on one Toyota, without publishing its VIN.
+title: "[Toyota] Year, model, market, powertrain"
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing reports first. Add a comment if your vehicle and setup match.
+        This is public. Do not post VINs, plates, serial numbers, locations, network details, screenshots, raw logs, or saved sessions.
+        Use Standard OBD-II if your model is not listed. No setting changes, code clearing, or Active Tests are needed.
+  - type: input
+    id: vehicle
+    attributes:
+      label: Model year, model, trim, market, and powertrain
+      placeholder: e.g. 2021 RAV4 XLE, US, 2.5 L hybrid
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: MacStream version or commit, macOS, adapter, firmware, and connection type
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile used
+      options:
+        - Toyota · Standard OBD-II
+        - Toyota · Legacy UDS
+        - 2023 Toyota Tundra
+    validations:
+      required: true
+  - type: textarea
+    id: observations
+    attributes:
+      label: What did you observe?
+      description: Name the screen, steps, and result. Separate successful readings, negative replies, and timeouts. Describe how you verified a reading if you did.
+    validations:
+      required: true

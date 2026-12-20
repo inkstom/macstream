@@ -223,20 +223,31 @@ static NSStackView *Stat(NSTextField *value, NSString *caption) {
     return Stack(NSUserInterfaceLayoutOrientationVertical, 1, @[value, Label(caption, 10, NSFontWeightSemibold, NSColor.secondaryLabelColor)]);
 }
 
-// Sidebar, Go menu, Quick Access and search all navigate by row in this list. tab: 0 Home, 1 Codes, 2 Live, 3 Tundra, 5 Saved Data, 6 Utilities (4 is the search page).
-static NSArray<NSDictionary *> *Pages(void) {
-    return @[
+static NSString *ProfileTitle(NSString *profile) {
+    if ([profile isEqualToString:@"tundra"]) return @"2023 Toyota Tundra";
+    if ([profile isEqualToString:@"other"]) return @"Toyota · Legacy UDS";
+    return @"Toyota · Standard OBD-II";
+}
+
+// Sidebar, Go menu, Quick Access and search navigate by row. Tundra pages only append rows.
+static NSArray<NSDictionary *> *Pages(BOOL tundra) {
+    NSArray *common = @[
         @{@"title": @"Home", @"symbol": @"house", @"tab": @0,
           @"summary": @"Connect an adapter, read the VIN and run a health check.", @"keywords": @"connect adapter interface WiCAN J2534 OpenPort Mini-VCI Veepeak BLE VIN"},
         @{@"group": @"Diagnostics"},
         @{@"title": @"Trouble Codes", @"symbol": @"exclamationmark.triangle", @"tab": @1,
-          @"summary": @"Scan modules for stored, pending and permanent trouble codes.", @"keywords": @"DTC health check scan modules report"},
+          @"summary": @"Read trouble codes for the selected vehicle profile.", @"keywords": @"DTC health check scan modules report"},
         @{@"title": @"Live Data", @"symbol": @"waveform.path.ecg", @"tab": @2,
           @"summary": @"Graph live powertrain readings advertised by the ECU.", @"keywords": @"PID graph RPM speed coolant fuel voltage OBD"},
         @{@"title": @"Saved Data", @"symbol": @"clock.arrow.circlepath", @"tab": @5,
-          @"summary": @"Past health checks, Signal Map reads and evidence runs. Compare two or export one.", @"keywords": @"history sessions saved compare export PDF CSV share report"},
+          @"summary": @"Browse saved diagnostic sessions. Compare two or export one.", @"keywords": @"history sessions saved compare export PDF CSV share report"},
         @{@"title": @"Utilities", @"symbol": @"wrench.and.screwdriver", @"tab": @6,
-          @"summary": @"Readiness monitors, emissions test results, calibration IDs, supply voltage, a passive CAN bus check and identifier discovery.", @"keywords": @"readiness monitors emissions MIL check engine mode 06 test results limits pass fail calibration CVN software voltage battery CAN bus frames rate listen identifier discovery DID scan sweep find unlisted"},
+          @"summary": @"Readiness monitors, emissions tests, calibration IDs, supply voltage and a passive CAN bus check.",
+          @"keywords": [@"readiness monitors emissions MIL check engine mode 06 test results limits pass fail calibration CVN software voltage battery CAN bus frames rate listen"
+                         stringByAppendingString:tundra ? @" identifier discovery DID scan sweep find unlisted" : @""]},
+    ];
+    if (!tundra) return common;
+    return [common arrayByAddingObjectsFromArray:@[
         @{@"group": @"2023 Tundra"},
         @{@"title": @"Data List", @"symbol": @"list.bullet.rectangle", @"tab": @3, @"section": @0,
           @"summary": @"Main Body snapshot: locks, rear glass and switch inputs.", @"keywords": @"door lock openings hood tailgate main body mirror cargo light illumination"},
@@ -252,7 +263,7 @@ static NSArray<NSDictionary *> *Pages(void) {
           @"summary": @"Browse fields, Customize groups, Active Tests and investigation highlights.", @"keywords": @"operations systems priorities catalog"},
         @{@"title": @"Modules", @"symbol": @"cpu", @"tab": @3, @"section": @6,
           @"summary": @"Techstream's ECU menu for each 2023 Tundra profile, with every Data List and its readings.", @"keywords": @"ECU module picker Techstream All Data groups Diagnosis readings field profile HEV"},
-    ];
+    ]];
 }
 
 // A borderless button that opens another page; destination holds row and optional select or filter.
@@ -547,7 +558,9 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSMenu *goMenu;
 @property BOOL tundraShown;
 @property NSArray<NSView *> *tundraShortcuts; // Quick Access rows for Tundra pages
-@property NSString *promptedVIN;              // asked once per run which vehicle a new VIN is
+@property NSString *previewProfile; // Offline only, never sent on connect.
+@property NSString *handledVIN;
+@property NSButton *selectVehicleButton;
 @property NSString *decodedVIN;
 @property NSDictionary *decodedInfo;
 @property NSTextField *profileInfo;
@@ -558,8 +571,8 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSTextField *vehicleSheetInfo;
 @property NSButton *vehicleSheetRead;
 @property NSButton *vehicleSheetSave;
-@property NSButton *tundraChoice;
-@property NSButton *otherChoice;
+@property NSArray<NSButton *> *vehicleChoices;
+@property NSArray *vehicleSheetContext;
 @property NSView *assistant;
 @property NSArray<NSImageView *> *assistantIcons;
 @property NSArray<NSTextField *> *assistantSteps;
@@ -585,8 +598,7 @@ static Dashboard *dashboard;
     self.state = @{ @"Status": @"Disconnected" };
     self.previousTab = -1;
     self.pageRow = -1;
-    self.pages = Pages();
-    self.tundraShown = YES;
+    self.pages = Pages(NO);
     NSMenu *menuBar = [NSMenu new];
     NSMenuItem *appMenuItem = [NSMenuItem new];
     [menuBar addItem:appMenuItem];
@@ -723,8 +735,8 @@ static Dashboard *dashboard;
 - (NSToolbarItem *)toolbar:(NSToolbar *)toolbar itemForItemIdentifier:(NSToolbarItemIdentifier)identifier willBeInsertedIntoToolbar:(BOOL)flag {
     if ([identifier isEqualToString:@"search"]) {
         self.searchItem = [[NSSearchToolbarItem alloc] initWithItemIdentifier:identifier];
-        self.searchItem.searchField.placeholderString = @"Search pages, codes, records";
-        self.searchItem.searchField.accessibilityLabel = @"Search pages, codes and records";
+        self.searchItem.searchField.placeholderString = @"Search pages and codes";
+        self.searchItem.searchField.accessibilityLabel = @"Search pages and codes";
         self.searchItem.searchField.target = self;
         self.searchItem.searchField.action = @selector(globalSearchChanged:);
         self.searchItem.searchField.delegate = self;
@@ -734,7 +746,7 @@ static Dashboard *dashboard;
                              @[@"No Recent Searches", @(NSSearchFieldNoRecentsMenuItemTag)], @[@"Clear Recent Searches", @(NSSearchFieldClearRecentsMenuItemTag)]];
         for (NSArray *item in recents) [menu addItemWithTitle:item[0] action:nil keyEquivalent:@""].tag = [item[1] integerValue];
         [menu addItem:NSMenuItem.separatorItem];
-        for (NSString *tip in @[@"Narrow a search:", @"code:P0420", @"did:0x101A", @"module:engine"]) [menu addItemWithTitle:tip action:nil keyEquivalent:@""].enabled = NO;
+        for (NSString *tip in @[@"Narrow a search:", @"code:P0420", @"module:engine"]) [menu addItemWithTitle:tip action:nil keyEquivalent:@""].enabled = NO;
         self.searchItem.searchField.searchMenuTemplate = menu;
         self.searchItem.searchField.recentsAutosaveName = @"MacStreamRecentSearches";
         return self.searchItem;
@@ -865,16 +877,38 @@ static Dashboard *dashboard;
     return self.decodedInfo;
 }
 
-- (NSString *)storedProfile {
-    NSString *vin = String(self.state[@"VIN"]);
-    return vin.length ? [NSUserDefaults.standardUserDefaults stringForKey:[@"VehicleProfile." stringByAppendingString:vin]] : nil;
+- (BOOL)canChangeVehicle {
+    return ![self.state[@"Busy"] boolValue] && ![self.state[@"Live"] boolValue] &&
+        ![Fields(self.state[@"ActiveTest"])[@"Running"] boolValue] &&
+        !([self.state[@"Connected"] boolValue] && [self.state[@"Demo"] boolValue]);
 }
 
-// "tundra" or "other". The demo is always the Tundra. Without a VIN the last choice stands, and before any choice
-// the Tundra pages stay, as they always have.
 - (NSString *)vehicleProfile {
+    if (![self.state[@"Connected"] boolValue]) return self.previewProfile ?: @"standard";
     if ([self.state[@"Demo"] boolValue]) return @"tundra";
-    return [self storedProfile] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"VehicleProfile"] ?: @"tundra";
+    NSString *profile = String(self.state[@"Profile"]);
+    return [profile isEqualToString:@"other"] || [profile isEqualToString:@"tundra"] ? profile : @"standard";
+}
+
+- (void)requestProfile:(NSString *)profile forVIN:(NSString *)vin {
+    macstream_action("vehicle-profile", (char *)profile.UTF8String, (char *)vin.UTF8String, "", "");
+}
+
+- (void)observeVehicle {
+    BOOL connected = [self.state[@"Connected"] boolValue];
+    if (connected || [self.state[@"Busy"] boolValue]) self.previewProfile = nil;
+    NSString *vin = String(self.state[@"VIN"]);
+    if (!connected || [self.state[@"Demo"] boolValue] || ![vin isEqualToString:self.handledVIN]) self.handledVIN = nil;
+    if (!connected || self.handledVIN || ![self canChangeVehicle] || ![[self vinInfo][@"Valid"] boolValue]) return;
+
+    NSString *stored = [NSUserDefaults.standardUserDefaults stringForKey:[@"VehicleProfile." stringByAppendingString:vin]];
+    if ([[self vinInfo][@"CheckDigitOK"] boolValue] && [@[@"standard", @"other", @"tundra"] containsObject:stored]) {
+        self.handledVIN = vin;
+        [self requestProfile:stored forVIN:vin];
+    } else if (self.vehicleSheet || !self.window.attachedSheet) {
+        self.handledVIN = vin;
+        if (!self.vehicleSheet) [self selectVehicle:nil];
+    }
 }
 
 // Shows the Tundra pages only for the Tundra profile. Returns YES when it had to show a page again.
@@ -883,13 +917,10 @@ static Dashboard *dashboard;
     if (tundra == self.tundraShown) return NO;
     self.tundraShown = tundra;
     NSString *current = self.pageRow >= 0 && self.tab != 4 ? self.pages[self.pageRow][@"title"] : nil;
-    NSMutableArray *pages = [NSMutableArray new];
-    BOOL tundraGroup = NO;
-    for (NSDictionary *page in Pages()) {
-        if (page[@"group"]) tundraGroup = [page[@"group"] isEqualToString:@"2023 Tundra"];
-        if (tundra || !tundraGroup) [pages addObject:page];
-    }
-    self.pages = pages;
+    self.pages = Pages(tundra);
+    self.searchResults = nil;
+    self.searchRows = nil;
+    if (self.tab == 2) self.scroll.documentView = nil; // Rebuild the trip card even when readings are frozen.
     for (NSView *row in self.tundraShortcuts) row.hidden = !tundra;
     [self rebuildGoMenu];
     [self.sidebar deselectAll:nil];
@@ -1002,7 +1033,6 @@ static Dashboard *dashboard;
 
 // "code:", "did:" (or "id:") and "module:" limit the search to one field; anything else searches everything.
 - (NSView *)searchResultsFor:(NSString *)typed {
-    [self loadReferenceData];
     NSString *query = typed, *scope = nil;
     NSRange colon = [typed rangeOfString:@":"];
     if (colon.location != NSNotFound) {
@@ -1034,7 +1064,7 @@ static Dashboard *dashboard;
     BOOL connected = [self.state[@"Connected"] boolValue], busy = [self.state[@"Busy"] boolValue];
     BOOL demo = connected && [self.state[@"Demo"] boolValue], wican = connected && [self.state[@"WiCAN"] boolValue];
     NSArray *actions = @[
-        @[@"Run Health Check", @"Scan every module for trouble codes.", @"runHealthCheck:", @(connected && !busy), @""],
+        @[@"Run Health Check", @"Read trouble codes for the selected profile.", @"runHealthCheck:", @(connected && !busy), @""],
         @[@"Read All Signal Map Records", @"Read every Data List record with service 0x22.", @"readSignalMap:", @((wican || demo) && !busy), @"Signal Map"],
         @[[self.state[@"Live"] boolValue] ? @"Pause Live Data" : @"Start Live Data", @"Graph the readings the powertrain ECU advertises.", @"toggleLive:", @(connected && !busy), @"Live Data"],
         @[@"Read ECU Evidence", @"Run the read-only Main Body comparisons.", @"readControlEvidence:", @(wican && !busy), @"ECU Evidence"],
@@ -1044,9 +1074,9 @@ static Dashboard *dashboard;
         @[@"Read Calibration IDs", @"See the powertrain ECU's software calibration IDs.", @"readCalibrations:", @(connected && !busy), @"Utilities"],
         @[@"Check CAN Bus", @"Listen for 10 seconds and count frames per ID.", @"checkBus:", @((wican || demo) && !busy), @"Utilities"],
         @[@"Copy Diagnostic Report", @"Copy the last module scan as text.", @"copyReport:", @([self savedFile:@"scan"] != nil), @""],
-        @[@"Select Vehicle…", @"Choose the vehicle profile and see what the VIN says.", @"selectVehicle:", @YES, @""],
+        @[@"Select Vehicle…", @"Choose Standard OBD-II, Legacy UDS or 2023 Toyota Tundra and check the VIN.", @"selectVehicle:", @([self canChangeVehicle]), @""],
         @[@"Settings…", @"Default adapter, units, Live Data refresh and logging.", @"showSettings:", @YES, @""],
-        @[connected ? @"Disconnect" : @"Try Demo", connected ? @"End the vehicle session." : @"Start a simulated Toyota session.", @"demoOrDisconnect:", @(!busy), @""],
+        @[connected ? @"Disconnect" : @"Try Demo", connected ? @"End the vehicle session." : @"Simulate a 2023 Toyota Tundra.", @"demoOrDisconnect:", @(!busy), @""],
     ];
     for (NSArray *action in actions) {
         if ([action[4] length] && [self rowForTitle:action[4]] == NSNotFound) continue; // a hidden Tundra page
@@ -1068,6 +1098,7 @@ static Dashboard *dashboard;
     }
     section(@"Trouble codes from the last scan");
     if (self.tundraShown) {
+        [self loadReferenceData];
         NSInteger customize = [self rowForTitle:@"Customize"];
         [self.settingsEntries enumerateObjectsUsingBlock:^(NSDictionary *entry, NSUInteger index, BOOL *stop) {
             NSString *title = String(entry[@"title"]), *group = String(entry[@"group"]);
@@ -1114,8 +1145,9 @@ static Dashboard *dashboard;
     for (NSArray *group in sections) total += [group[2] unsignedIntegerValue];
     FullWidth(list, Label([NSString stringWithFormat:@"%lu %@ for “%@”", (unsigned long)total, total == 1 ? @"result" : @"results", typed],
         20, NSFontWeightSemibold, NSColor.labelColor));
-    if (!total) FullWidth(list, Note(@"Try a module, code, record ID such as 0x101A, or a word such as lock, window or blower. "
-                                     "Narrow a search with code:, did: or module:, as in module:engine."));
+    if (!total) FullWidth(list, Note(self.tundraShown
+        ? @"Try a module, code or record ID. Narrow a search with code:, did: or module:, as in did:0x101A."
+        : @"Try a page, action or trouble code. Narrow a search with code:P0420 or module:engine."));
     NSUInteger limit = 25;
     for (NSArray *group in sections) {
         NSArray *items = group[1];
@@ -1268,6 +1300,7 @@ static Dashboard *dashboard;
     self.profileInfo.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.profileInfo setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSButton *change = [NSButton buttonWithTitle:@"Select Vehicle…" target:self action:@selector(selectVehicle:)];
+    self.selectVehicleButton = change;
     change.controlSize = NSControlSizeSmall;
     change.font = [NSFont systemFontOfSize:11];
     FullWidth(session, Stack(NSUserInterfaceLayoutOrientationHorizontal, 6, @[self.profileInfo, change, Spacer()]));
@@ -1283,15 +1316,17 @@ static Dashboard *dashboard;
         Stat(self.moduleCount, @"MODULES"), Stat(self.faultModuleCount, @"WITH CODES"), Stat(self.codeCount, @"TROUBLE CODES")
     ])];
 
+    NSArray<NSDictionary *> *allPages = Pages(YES);
+    NSArray *titles = [allPages valueForKey:@"title"];
     NSMutableArray<NSButton *> *shortcuts = [NSMutableArray new];
     for (NSString *title in @[@"Trouble Codes", @"Live Data", @"Data List", @"Signal Map", @"Customize", @"Catalog"]) {
-        NSInteger row = [self rowForTitle:title];
-        NSButton *button = [NSButton buttonWithTitle:title image:[NSImage imageWithSystemSymbolName:self.pages[row][@"symbol"] accessibilityDescription:nil]
+        NSInteger row = [titles indexOfObject:title];
+        NSButton *button = [NSButton buttonWithTitle:title image:[NSImage imageWithSystemSymbolName:allPages[row][@"symbol"] accessibilityDescription:nil]
             target:self action:@selector(goToPage:)];
         button.imagePosition = NSImageLeading;
         button.alignment = NSTextAlignmentLeft;
         button.tag = row;
-        button.toolTip = self.pages[row][@"summary"];
+        button.toolTip = allPages[row][@"summary"];
         [shortcuts addObject:button];
     }
     NSStackView *quick = Stack(NSUserInterfaceLayoutOrientationVertical, 8, @[CardTitle(@"Quick access")]);
@@ -1300,7 +1335,10 @@ static Dashboard *dashboard;
         NSStackView *pair = Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[shortcuts[i], shortcuts[i + 1]]);
         pair.distribution = NSStackViewDistributionFillEqually;
         FullWidth(quick, pair);
-        if ([self.pages[shortcuts[i].tag][@"tab"] isEqual:@3]) [tundraRows addObject:pair];
+        if ([allPages[shortcuts[i].tag][@"tab"] isEqual:@3]) {
+            pair.hidden = !self.tundraShown;
+            [tundraRows addObject:pair];
+        }
     }
     self.tundraShortcuts = tundraRows;
 
@@ -1368,8 +1406,7 @@ static Dashboard *dashboard;
 - (void)demoOrDisconnect:(id)sender {
     [self send:[self.state[@"Connected"] boolValue] ? @"disconnect" : @"demo"];
 }
-// Sends the vehicle profile so the scan can add Toyota's code names for the 2023 Tundra.
-- (void)scanModules:(id)sender { macstream_action("scan", (char *)[self vehicleProfile].UTF8String, "", "", ""); }
+- (void)scanModules:(id)sender { [self send:@"scan"]; }
 - (void)toggleLive:(id)sender { [self send:@"live"]; }
 - (void)readBody:(id)sender { [self send:@"read-body"]; }
 - (void)readOpenings:(id)sender { [self send:@"read-openings"]; }
@@ -1449,6 +1486,7 @@ static Dashboard *dashboard;
 }
 
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (item.action == @selector(selectVehicle:)) return [self canChangeVehicle] && !self.window.attachedSheet;
     if (item.action == @selector(trashSessions:)) return [self chosenSessions].count > 0;
     if (item.action == @selector(renameSession:)) return [self chosenSessions].count == 1;
     if (item.action == @selector(shareCopy:) || item.action == @selector(sharePDF:) || item.action == @selector(shareCSV:))
@@ -1674,8 +1712,8 @@ static Dashboard *dashboard;
     self.savedShare.enabled = picked.count == 1;
     self.savedChangesOnly.enabled = picked.count == 2;
     NSString *hint = self.sessions.count
-        ? @"Health checks, Signal Map reads and ECU evidence runs are saved automatically. ⌘-click a second session of the same kind to compare them. ⌘⌫ moves the selection to the Trash."
-        : @"Nothing saved yet. Health checks, Signal Map reads and ECU evidence runs are saved here automatically, with the VIN and time.";
+        ? @"MacStream saves diagnostic sessions automatically. ⌘-click a second session of the same kind to compare them. ⌘⌫ moves the selection to the Trash."
+        : @"Nothing saved yet. Run a health check to save the results here with the VIN and time.";
     NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
     if (!picked.count) {
         if (self.sessions.count) FullWidth(list, Card(Note(@"Choose a session.")));
@@ -1762,10 +1800,10 @@ static Dashboard *dashboard;
     NSString *vin = String(self.state[@"VIN"]);
     NSString *vinLabel = connected ? @"VIN  " : @"Last VIN  ";
     self.vehicleInfo.stringValue = vin.length ? [vinLabel stringByAppendingString:vin] : @"VIN unavailable";
-    NSDictionary *info = [self vinInfo];
-    NSString *decoded = Trimmed([NSString stringWithFormat:@"%@ %@", [info[@"ModelYear"] integerValue] ? info[@"ModelYear"] : @"", String(info[@"Manufacturer"])]);
-    NSString *profile = [[self vehicleProfile] isEqualToString:@"tundra"] ? @"2023 Tundra pages" : @"Standard OBD-II and UDS pages";
-    self.profileInfo.stringValue = decoded.length ? [NSString stringWithFormat:@"%@ · %@", decoded, profile] : profile;
+    NSString *profile = ProfileTitle([self vehicleProfile]);
+    self.profileInfo.stringValue = self.previewProfile ? [@"Preview · " stringByAppendingString:profile] : profile;
+    self.selectVehicleButton.enabled = [self canChangeVehicle];
+    self.selectVehicleButton.toolTip = [self.state[@"Live"] boolValue] ? @"Pause Live Data to change profiles." : nil;
     [self updateAssistant];
     ShowChip(self.connectionChip, !connected ? @"OFFLINE" : [self.state[@"Demo"] boolValue] ? @"DEMO" : @"CONNECTED");
     NSString *scanned = String(self.state[@"ScanTime"]);
@@ -1785,7 +1823,7 @@ static Dashboard *dashboard;
     if (![modules isEqualToArray:self.renderedModules]) {
         self.renderedModules = modules;
         ClearRows(self.ecuList);
-        if (!modules.count) FullWidth(self.ecuList, Note(@"Run a health check to list each module and its result."));
+        if (!modules.count) FullWidth(self.ecuList, Note(@"Run a health check to see results for this profile."));
         NSMutableArray<NSView *> *cells = [NSMutableArray new];
         for (NSDictionary *module in modules) {
             NSUInteger count = Items(module[@"Codes"]).count;
@@ -1814,7 +1852,7 @@ static Dashboard *dashboard;
     if (details.length == 0) {
         NSString *driver = self.driver.selectedItem.representedObject;
         if ([driver isEqualToString:@"wican"]) {
-            details = @"Use your WiCAN Pro v6 local address over Wi-Fi or USB. Connect checks the adapter. Scan Modules and Start Live Data read the truck.";
+            details = @"Use your WiCAN Pro v6 local address over Wi-Fi or USB. Connect checks the adapter. Run Health Check and Start Live Data read the vehicle.";
         } else if ([driver isEqualToString:@"kwp"]) {
             details = @"Mini-VCI uses ISO 14230 K-line. Enter the physical address for your vehicle’s ECU. Coverage depends on the selected ECU.";
         } else if ([driver isEqualToString:@"elm"]) {
@@ -2786,7 +2824,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     BOOL canRestore = baseline.length && ![baseline isEqualToString:current];
     NSAlert *alert = [NSAlert new];
     alert.messageText = [@"Change " stringByAppendingString:setting[@"label"]];
-    NSString *original = baseline.length ? [NSString stringWithFormat:@" Baseline: %@ (lost on disconnect). Check the factory setting and verify lamp behavior by hand before and after each change.", baseline] : @"";
+    NSString *original = baseline.length ? [NSString stringWithFormat:@" Baseline: %@ (lost on disconnect or profile change). Check the factory setting and verify lamp behavior by hand before and after each change.", baseline] : @"";
     alert.informativeText = [NSString stringWithFormat:@"%@ reads %@.%@ Confirm only in Park with ignition on and engine off. MacStream checks speed, RPM and the current value, then writes one setting and reads it back.", self.modulesByCategory[category][@"name"], current, original];
     alert.accessoryView = choice;
     [alert addButtonWithTitle:@"Cancel"];
@@ -3163,7 +3201,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
 // Rebuilt only when what it shows changes, since render runs on every state update.
 - (void)updateUtilitiesPage {
     NSDictionary *state = self.state;
-    NSArray *shown = @[state[@"Connected"] ?: @NO, state[@"Busy"] ?: @NO, state[@"Demo"] ?: @NO, state[@"WiCAN"] ?: @NO,
+    NSArray *shown = @[@(self.tundraShown), state[@"Connected"] ?: @NO, state[@"Busy"] ?: @NO, state[@"Demo"] ?: @NO, state[@"WiCAN"] ?: @NO,
         state[@"Voltage"] ?: @"", state[@"Readiness"] ?: @"", state[@"ReadinessError"] ?: @"", state[@"ReadinessTime"] ?: @"",
         state[@"BusCheck"] ?: @"", state[@"BusCheckError"] ?: @"", state[@"BusCheckTime"] ?: @"",
         state[@"MonitorTests"] ?: @"", state[@"MonitorTestsError"] ?: @"", state[@"MonitorTestsTime"] ?: @"",
@@ -3317,7 +3355,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
         FullWidth(bus, Note(@"Changing bytes are numbered from 0. An ID whose bytes never change may still carry meaning, such as a state that didn't change while listening."));
     }
     FullWidth(cards, Card(bus));
-    FullWidth(cards, [self discoveryCard:listen busy:busy]);
+    if (self.tundraShown) FullWidth(cards, [self discoveryCard:listen busy:busy]);
 
     NSRect oldBounds = self.utilitiesScroll.contentView.bounds;
     [self.host layoutSubtreeIfNeeded];
@@ -3449,18 +3487,11 @@ static BOOL ModuleReadable(NSDictionary *module) {
 #pragma mark Select Vehicle
 
 - (void)selectVehicle:(id)sender {
-    if (self.window.attachedSheet) return;
+    if (self.window.attachedSheet || ![self canChangeVehicle]) return;
     self.vehicleSheetInfo = Note(@"");
     self.vehicleSheetInfo.selectable = YES;
     self.vehicleSheetRead = [NSButton buttonWithTitle:@"Read VIN" target:self action:@selector(readVIN:)];
-    self.tundraChoice = [NSButton radioButtonWithTitle:@"2023 Toyota Tundra" target:self action:@selector(vehicleChoice:)];
-    self.otherChoice = [NSButton radioButtonWithTitle:@"Another vehicle" target:self action:@selector(vehicleChoice:)];
-    NSString *stored = [self storedProfile];
-    NSDictionary *info = [self vinInfo];
-    BOOL tundra = [[self vehicleProfile] isEqualToString:@"tundra"];
-    // A suggestion for a VIN not chosen yet: 5TF is Toyota's Texas truck plant code and this Tundra generation began in 2022.
-    if (!stored && [info[@"Valid"] boolValue]) tundra = [info[@"WMI"] isEqualToString:@"5TF"] && [info[@"ModelYear"] integerValue] >= 2022;
-    (tundra ? self.tundraChoice : self.otherChoice).state = NSControlStateValueOn;
+    self.vehicleSheetContext = nil;
     NSButton *cancel = [NSButton buttonWithTitle:@"Cancel" target:self action:@selector(closeVehicleSheet:)];
     cancel.keyEquivalent = @"\e";
     self.vehicleSheetSave = [NSButton buttonWithTitle:@"Use This Vehicle" target:self action:@selector(saveVehicle:)];
@@ -3470,12 +3501,20 @@ static BOOL ModuleReadable(NSDictionary *module) {
     FullWidth(content, Label(@"Select Vehicle", 15, NSFontWeightSemibold, NSColor.labelColor));
     FullWidth(content, self.vehicleSheetInfo);
     [content addArrangedSubview:self.vehicleSheetRead];
-    FullWidth(content, Stack(NSUserInterfaceLayoutOrientationVertical, 3, @[self.tundraChoice,
-        Note(@"Adds Data List, Active Tests, Customize, Signal Map, ECU Evidence and Catalog, which use the Tundra's own module records.")]));
-    FullWidth(content, Stack(NSUserInterfaceLayoutOrientationVertical, 3, @[self.otherChoice,
-        Note(@"Trouble Codes, Live Data and Saved Data over standard OBD-II and UDS.")]));
-    for (NSStackView *option in [content.arrangedSubviews subarrayWithRange:NSMakeRange(3, 2)])
-        [option.arrangedSubviews[1].widthAnchor constraintEqualToConstant:420].active = YES;
+    NSMutableArray *choices = [NSMutableArray new];
+    for (NSArray *option in @[
+        @[@"standard", @"Default. Checks the powertrain only, using standard OBD-II trouble codes and live data."],
+        @[@"other", @"Uses the original fixed-address UDS module scan. Not all Toyotas use these addresses."],
+        @[@"tundra", @"Adds Tundra modules, Data List, Active Tests, Customize, Signal Map, ECU Evidence, Catalog and identifier discovery."],
+    ]) {
+        NSButton *choice = [NSButton radioButtonWithTitle:ProfileTitle(option[0]) target:self action:@selector(vehicleChoice:)];
+        choice.identifier = option[0];
+        [choices addObject:choice];
+        NSTextField *note = Note(option[1]);
+        [note.widthAnchor constraintEqualToConstant:420].active = YES;
+        FullWidth(content, Stack(NSUserInterfaceLayoutOrientationVertical, 3, @[choice, note]));
+    }
+    self.vehicleChoices = choices;
     FullWidth(content, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[Spacer(), cancel, self.vehicleSheetSave]));
     NSView *view = [NSView new];
     Fill(view, content, 20, 24);
@@ -3483,24 +3522,34 @@ static BOOL ModuleReadable(NSDictionary *module) {
         backing:NSBackingStoreBuffered defer:NO];
     self.vehicleSheet.contentView = view;
     [self updateVehicleSheet];
-    [self.vehicleSheet setContentSize:view.fittingSize];
     [self.window beginSheet:self.vehicleSheet completionHandler:nil];
 }
 
 - (void)updateVehicleSheet {
-    BOOL connected = [self.state[@"Connected"] boolValue], busy = [self.state[@"Busy"] boolValue], demo = [self.state[@"Demo"] boolValue];
-    NSString *vin = String(self.state[@"VIN"]);
+    BOOL connected = [self.state[@"Connected"] boolValue];
+    BOOL kwp = [self.driver.selectedItem.representedObject isEqual:@"kwp"];
+    NSString *vin = connected ? String(self.state[@"VIN"]) : @"";
+    NSString *profile = [self vehicleProfile];
+    NSArray *context = @[@(connected), vin, profile];
+    BOOL enabled = [self canChangeVehicle];
+    self.vehicleSheetSave.enabled = self.vehicleSheetRead.enabled = enabled;
+    for (NSButton *choice in self.vehicleChoices) choice.enabled = enabled;
+    if ([context isEqualToArray:self.vehicleSheetContext]) return;
+    self.vehicleSheetContext = context;
+    for (NSButton *choice in self.vehicleChoices) choice.state = [choice.identifier isEqual:profile];
+    self.vehicleSheetSave.title = connected ? @"Use This Vehicle" : @"Preview";
+    self.vehicleSheetRead.hidden = !connected || vin.length || kwp;
     NSDictionary *info = [self vinInfo];
     NSMutableArray *lines = [NSMutableArray new];
-    if (!vin.length) {
-        [lines addObject:connected ? @"The vehicle hasn't reported a VIN. Select Read VIN with the ignition on."
-                                   : @"No VIN yet. Connect to read it, or choose a vehicle now and it applies until a VIN is read."];
+    if (!connected) {
+        [lines addObject:@"Preview only. Connections start with Standard OBD-II. MacStream restores a saved profile when it reads a matching VIN."];
+    } else if (!vin.length) {
+        [lines addObject:kwp ? @"K-line ECUs don't report a VIN. This choice lasts until disconnect."
+                             : @"No VIN yet. This choice lasts until a VIN is read or you disconnect. To save it, read the VIN first."];
     } else {
         [lines addObject:[@"VIN  " stringByAppendingString:vin]];
-        if (demo) {
-            [lines addObject:@"Simulated vehicle. The demo always shows the 2023 Tundra pages."];
-        } else if (![info[@"Valid"] boolValue]) {
-            [lines addObject:@"This isn't 17 valid VIN characters, so it can't be decoded."];
+        if (![info[@"Valid"] boolValue]) {
+            [lines addObject:@"Invalid VIN. MacStream won't save this choice."];
         } else {
             NSMutableArray *facts = [NSMutableArray new];
             if ([info[@"ModelYear"] integerValue]) [facts addObject:[NSString stringWithFormat:@"%@ model year", info[@"ModelYear"]]];
@@ -3509,29 +3558,35 @@ static BOOL ModuleReadable(NSDictionary *module) {
             [facts addObject:country.length ? [NSString stringWithFormat:@"%@, %@", country, String(info[@"Region"])] : String(info[@"Region"])];
             [lines addObject:[facts componentsJoinedByString:@" · "]];
             [lines addObject:[info[@"CheckDigitOK"] boolValue] ? @"Check digit matches." : @"Check digit doesn't match, so a character may have been misread."];
-            [lines addObject:@"Model and engine aren't decoded. They come from Toyota's own VIN tables, which MacStream doesn't have."];
+            [lines addObject:[info[@"CheckDigitOK"] boolValue] ? @"Confirm the model yourself. MacStream saves your choice for this VIN only."
+                : @"This choice applies to this connection only. Check the VIN before changing settings."];
         }
     }
     self.vehicleSheetInfo.stringValue = [lines componentsJoinedByString:@"\n"];
-    self.vehicleSheetRead.hidden = vin.length > 0 || !connected;
-    self.vehicleSheetRead.enabled = connected && !busy && ![self.driver.selectedItem.representedObject isEqual:@"kwp"];
-    self.tundraChoice.enabled = self.otherChoice.enabled = self.vehicleSheetSave.enabled = !demo;
+    [self.vehicleSheet setContentSize:self.vehicleSheet.contentView.fittingSize];
 }
 
 - (void)vehicleChoice:(NSButton *)sender {
-    // The two options sit in separate stacks, so AppKit doesn't group them.
-    self.tundraChoice.state = sender == self.tundraChoice ? NSControlStateValueOn : NSControlStateValueOff;
-    self.otherChoice.state = sender == self.otherChoice ? NSControlStateValueOn : NSControlStateValueOff;
+    // Separate stacks don't form an AppKit radio group.
+    for (NSButton *choice in self.vehicleChoices) choice.state = choice == sender;
 }
 
 - (void)readVIN:(id)sender { [self send:@"read-vin"]; }
 
 - (void)saveVehicle:(id)sender {
-    NSString *profile = self.tundraChoice.state == NSControlStateValueOn ? @"tundra" : @"other";
-    NSString *vin = String(self.state[@"VIN"]);
-    NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
-    if (vin.length) [settings setObject:profile forKey:[@"VehicleProfile." stringByAppendingString:vin]];
-    [settings setObject:profile forKey:@"VehicleProfile"];
+    if (![self canChangeVehicle]) return;
+    NSString *profile = @"standard";
+    for (NSButton *choice in self.vehicleChoices) if (choice.state == NSControlStateValueOn) profile = choice.identifier;
+    if ([self.state[@"Connected"] boolValue]) {
+        NSString *vin = String(self.state[@"VIN"]);
+        if ([[self vinInfo][@"CheckDigitOK"] boolValue]) {
+            [NSUserDefaults.standardUserDefaults setObject:profile forKey:[@"VehicleProfile." stringByAppendingString:vin]];
+            self.handledVIN = vin;
+        }
+        [self requestProfile:profile forVIN:vin];
+    } else {
+        self.previewProfile = profile;
+    }
     [self closeVehicleSheet:nil];
     [self render];
 }
@@ -3577,7 +3632,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     BOOL failed = [status isEqualToString:@"Connection failed"], kwp = [self.driver.selectedItem.representedObject isEqual:@"kwp"];
     // Each step: 0 to do, 1 done, 2 needs attention, 3 working.
     NSArray *steps = @[
-        [self.state[@"Demo"] boolValue] ? @[@1, @"Demo session, so no adapter is needed."] :
+        connected && [self.state[@"Demo"] boolValue] ? @[@1, @"Demo session, so no adapter is needed."] :
         connected ? @[@1, [@"Adapter: " stringByAppendingString:self.driver.selectedItem.title]] :
         @[@(failed || busy), [NSString stringWithFormat:@"Choose your adapter below (now %@) and fill in its address if MacStream can't find it. To look around first, select Try Demo in the toolbar.",
             self.driver.selectedItem.title]],
@@ -3585,10 +3640,12 @@ static BOOL ModuleReadable(NSDictionary *module) {
         connected ? @[@1, [NSString stringWithFormat:@"Connected to %@.", String(self.state[@"Adapter"])]] :
         failed ? @[@2, [NSString stringWithFormat:@"The adapter didn't answer: %@ Check the address, cable or Wi-Fi, then select Connect again.", details]] :
         busy ? @[@3, @"Checking that the adapter answers…"] : @[@0, @"Select Connect. MacStream checks that the adapter answers."],
-        vin.length ? @[@1, [NSString stringWithFormat:@"VIN %@. Choose the vehicle with Select Vehicle in the Vehicle session card.", vin]] :
-        connected && kwp ? @[@0, @"K-line ECUs don't report a VIN. Choose the vehicle with File > Select Vehicle."] :
-        connected ? @[@(busy ? 3 : 0), @"Read the VIN with the ignition on. MacStream then asks which vehicle this is."] :
-        @[@0, @"After connecting, MacStream reads the VIN and asks which vehicle this is."],
+        self.previewProfile ? @[@0, [NSString stringWithFormat:@"Previewing %@. This choice won't carry over when you connect.", ProfileTitle(self.previewProfile)]] :
+        !connected ? @[@0, @"Toyota · Standard OBD-II checks the powertrain. Use File > Select Vehicle to preview other profiles."] :
+        [self.state[@"Demo"] boolValue] ? @[@1, @"Demo uses the 2023 Toyota Tundra profile."] :
+        vin.length ? @[@1, [NSString stringWithFormat:@"VIN %@ · %@. Change the profile with File > Select Vehicle.", vin, ProfileTitle([self vehicleProfile])]] :
+        kwp ? @[@0, @"K-line ECUs don't report a VIN. File > Select Vehicle sets the profile for this connection only."] :
+        @[@(busy ? 3 : 0), @"Read the VIN with the ignition on to save a profile. Without a VIN, choose one for this connection in File > Select Vehicle."],
     ];
     NSArray *symbols = @[@"circle", @"checkmark.circle.fill", @"exclamationmark.circle.fill", @"ellipsis.circle"];
     NSArray *colors = @[NSColor.tertiaryLabelColor, NSColor.systemGreenColor, NSColor.systemOrangeColor, NSColor.secondaryLabelColor];
@@ -3599,8 +3656,8 @@ static BOOL ModuleReadable(NSDictionary *module) {
         self.assistantIcons[i].contentTintColor = colors[state];
         self.assistantSteps[i].stringValue = step[1];
     }];
-    self.assistantReadVIN.hidden = !connected || vin.length || kwp;
-    self.assistantReadVIN.enabled = !busy;
+    self.assistantReadVIN.hidden = !connected || vin.length || kwp || [self.state[@"Demo"] boolValue];
+    self.assistantReadVIN.enabled = [self canChangeVehicle];
 }
 
 - (void)closeAssistant:(id)sender {
@@ -3614,16 +3671,10 @@ static BOOL ModuleReadable(NSDictionary *module) {
 }
 
 - (void)render {
+    [self observeVehicle];
     if ([self applyVehicleProfile]) return;
     NSInteger tab = self.tab;
     BOOL connected = [self.state[@"Connected"] boolValue], busy = [self.state[@"Busy"] boolValue];
-    NSString *vin = String(self.state[@"VIN"]);
-    // A VIN never chosen for asks once per run which vehicle it is.
-    if (connected && !busy && ![self.state[@"Demo"] boolValue] && vin.length && ![vin isEqualToString:self.promptedVIN] &&
-        ![self storedProfile] && !self.window.attachedSheet) {
-        self.promptedVIN = vin;
-        [self selectVehicle:nil];
-    }
     if (self.vehicleSheet) [self updateVehicleSheet];
     NSString *status = String(self.state[@"Status"]);
     if ([self.state[@"Demo"] boolValue]) {
@@ -3702,7 +3753,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     BOOL busy = [self.state[@"Busy"] boolValue];
     BOOL connected = [self.state[@"Connected"] boolValue];
     self.scan.enabled = connected && !busy;
-    self.scan.title = busy ? @"Working…" : @"Scan Modules";
+    self.scan.title = busy ? @"Working…" : [[self vehicleProfile] isEqualToString:@"standard"] ? @"Scan Powertrain" : @"Scan Modules";
     self.codesShare.enabled = [self savedFile:@"scan"] && !busy;
     self.clearCodes.enabled = connected && !busy && [self clearGroups].count;
     NSArray *cleared = Items(self.state[@"ClearResults"]);
@@ -3722,7 +3773,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
     if (modules.count == 0) {
         NSString *hint = @"Connect an adapter or start a demo, then scan for trouble codes.";
         if (busy) hint = @"Waiting for diagnostic responses…";
-        else if (connected) hint = @"Select Scan Modules to read trouble codes.";
+        else if (connected) hint = [NSString stringWithFormat:@"Select %@ to read trouble codes.", self.scan.title];
         FullWidth(self.rows, Card(Note(hint)));
     }
     for (NSDictionary *module in modules) {
@@ -3956,7 +4007,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
 // Techstream's Fuel Consumption monitor for the Tundra; it needs the engine's injection volume, so WiCAN or Demo only.
 - (void)insertFuel {
     NSDictionary *state = self.state;
-    if ([self rowForTitle:@"Modules"] == NSNotFound || ![state[@"Connected"] boolValue] ||
+    if (!self.tundraShown || ![state[@"Connected"] boolValue] ||
         !([state[@"WiCAN"] boolValue] || [state[@"Demo"] boolValue])) return;
     NSDictionary *fuel = Fields(state[@"Fuel"]);
     NSButton *start = [NSButton buttonWithTitle:fuel.count ? @"Reset Trip" : @"Start Trip" target:self action:@selector(startFuelTrip:)];

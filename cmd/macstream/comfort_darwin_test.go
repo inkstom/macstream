@@ -190,7 +190,7 @@ func TestLightingBaselineAndRestore(t *testing.T) {
 		}
 	})
 	session := diag.Session{Bus: bus, Address: 0x7E0}
-	state := viewState{Connected: true, WiCAN: true}
+	state := viewState{Profile: "tundra", Connected: true, WiCAN: true}
 	read := func(fields ...int) {
 		result := readModule(bus, 449, fields, nil, nil)
 		state.ModuleRead = &result
@@ -244,7 +244,7 @@ func TestLightingBaselineAndRestore(t *testing.T) {
 
 func TestLightingGuards(t *testing.T) {
 	read := moduleRead{Category: 449, Rows: []moduleReading{{Field: 412, Value: "Disable", Status: "READ OK"}, {Field: 526, Value: "Normal", Status: "READ OK"}}}
-	s := viewState{Connected: true, WiCAN: true, ModuleRead: &read}
+	s := viewState{Profile: "tundra", Connected: true, WiCAN: true, ModuleRead: &read}
 	change := action{"customize-write", "449", "412", "Disable", "1"}
 	if _, _, ok := s.confirmedSetting(change); ok {
 		t.Error("no original value")
@@ -258,6 +258,7 @@ func TestLightingGuards(t *testing.T) {
 		t.Fatal("missing change after live read")
 	}
 	for _, alter := range []func(*viewState){
+		func(v *viewState) { v.Profile = "other" },
 		func(v *viewState) { v.Demo = true }, func(v *viewState) { v.Connected = false }, func(v *viewState) { v.WiCAN = false }, func(v *viewState) { v.Busy = true },
 		func(v *viewState) { v.ActiveTest = &activeTestRun{Running: true} }, func(v *viewState) { v.ModuleRead = nil },
 	} {

@@ -21,7 +21,7 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 - **Customize** lists vehicle options in a source list that matches the sidebar.
 - **Live Data** overlays up to four readings on one graph. The time axis is labeled with the time each sample arrived, and a legend gives each reading's current value with units, plus its min, max and average for the visible window. **Table** lists every chosen reading with the same statistics. **Items** chooses the readings and remembers the choice per VIN. **Freeze** holds the window on screen while sampling continues. **Record…** writes every sample to a timestamped CSV file in a folder you choose.
 - Every health check, Signal Map read and ECU evidence run is saved to `~/Library/Application Support/MacStream/Sessions` with the VIN, adapter and time. **Saved Data** lists them newest first. Select one to see its rows, or ⌘-click a second session of the same kind to compare them: changed, new and gone rows are marked, and **Changes only** hides the rest. A **Share** menu (Copy Report, Export as PDF…, Export as CSV…) replaces the separate Copy buttons on Trouble Codes, Signal Map, ECU Evidence and Saved Data.
-- **File → Select Vehicle…** shows what the VIN itself encodes (model year, manufacturer for Toyota WMIs, country and region, check digit) and asks whether this is the 2023 Tundra or another vehicle. The choice is kept per VIN. The **2023 Tundra** pages, their Quick Access buttons, Go menu items, search results and actions appear only for the Tundra. The demo is always the Tundra. A VIN that hasn't been chosen for asks once per run.
+- **File > Select Vehicle** defaults to Standard OBD-II for an unfamiliar vehicle. The diagnostics worker controls which scans and model-specific actions are available. A matching VIN can restore a previously confirmed selection. Offline previews never select the next live profile. The demo retains the 2023 Tundra.
 - **MacStream → Settings…** (⌘,) sets the default adapter, speed in km/h or mph, temperature in °C or °F, the Live Data refresh interval (0.5 to 5 s) and diagnostic logging. Units apply to the graph, table and recordings. Changing units ends a recording, so one file never mixes units. Logging writes each diagnostic request and reply to `~/Library/Logs/MacStream/Diagnostics.log`.
 - A **Getting started** card on **Home** walks through choosing the adapter, checking it answers and reading the VIN, with each step marked from the live session. **Done** hides it, and **File → Connection Assistant** brings it back.
 
@@ -53,7 +53,16 @@ Done. See **Saved Data** under In place. **Edit → Move to Trash** (⌘⌫ whil
 Done. See **Select Vehicle**, **Settings** and **Getting started** under In place. Not built yet:
 
 - Model and engine decode. They come from Toyota's VIN tables (positions 4–8), which we don't have a source for.
-- Per-vehicle module address profiles. **Another vehicle** uses the existing generic OBD-II and UDS module list.
+- Additional enhanced profiles. The optional **Toyota · Legacy UDS** scan uses four fixed address candidates, not a model-specific map.
+
+## Adding a Toyota profile
+
+Keep one app. Start with standard powertrain diagnostics and add only what the exact vehicle supports. The 2023 Tundra is the first enhanced profile and the regression case, not a fallback for other models.
+
+1. Search [compatibility reports](https://github.com/inkstom/macstream/issues) for the same market, generation, model year, and powertrain. Add evidence to an existing report before starting a new one. Pick the next model with a repeatable read and an owner who can verify it. A RAV4 is a useful second case because it tests the assumptions of a truck-based implementation. Treat gasoline, hybrid, and plug-in variants separately.
+2. Add a read-only profile with a stable identifier. Reuse the adapters, session handling, code readers, and graphing. Associate module addresses, field definitions, and conversions with the profile, not the brand. Keep tank size, injection formulas, and settings out of the shared defaults.
+3. Distinguish **catalog only**, **vehicle replied**, and **physically verified** per feature. Validate a reading against an independent instrument or a controlled change. Add a redacted fixture and a regression test showing that an unrelated profile never sends its requests. Recheck Tundra behavior and standard-only fallback.
+4. Publish the evidence and gaps in the support table. No profile inherits another model’s settings or Active Tests. Consider each write separately, only after a supported procedure, explicit confirmation, original-value capture, and a tested restore path exist.
 
 The WiCAN-only reads (Main Body, Signal Map, Customize) are now logged too: each line holds the WiCAN command and the raw text the adapter printed.
 

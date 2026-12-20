@@ -45,14 +45,14 @@ func TestScanTundraModules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var modules []diag.Module
-	scanTundraModules(bus, loadSignalMap(), func(m diag.Module) {
-		nameToyotaCodes(&m)
-		modules = append(modules, m)
-	})
-	if len(modules) != len(tundraCheck) {
-		t.Fatalf("%d modules, want %d", len(modules), len(tundraCheck))
+	temporaryScanSessions(t)
+	session := diag.Session{Bus: loggedBus{bus}, Address: 0x7E0}
+	state := viewState{Connected: true, WiCAN: true, Profile: "tundra", VIN: "known"}
+	scan(session, &state)
+	if len(state.Modules) != 3+len(tundraCheck) {
+		t.Fatalf("%d modules, want powertrain and %d Tundra modules", len(state.Modules), len(tundraCheck))
 	}
+	modules := state.Modules[3:]
 	var body diag.Module
 	for _, m := range modules {
 		if m.Address == "0x750 / 40" {
@@ -74,8 +74,11 @@ func TestScanTundraModules(t *testing.T) {
 	}
 
 	cmds = nil
-	session := diag.Session{Bus: loggedBus{bus}, Address: 0x7E0}
-	results := clearCodes(session, []diag.Module{body})
+	results := clearCodes(session, []diag.Module{body}, "other")
+	if len(cmds) != 0 || len(results) != 1 || results[0].Result == "Cleared" {
+		t.Fatalf("gateway clear outside Tundra: %+v, commands %v", results, cmds)
+	}
+	results = clearCodes(session, []diag.Module{body}, "tundra")
 	if len(results) != 1 || results[0].Result != "Cleared" || strings.Join(cmds, " ") != "14FFFFFF" {
 		t.Fatalf("clear = %+v, commands %v", results, cmds)
 	}

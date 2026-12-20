@@ -114,7 +114,7 @@ func (s *viewState) rememberLighting() {
 func (s *viewState) confirmedSetting(a action) (index int, code int64, confirmed bool) {
 	read := s.ModuleRead
 	index, err := strconv.Atoi(a.path)
-	if !s.Connected || !s.WiCAN || s.Demo || s.Busy || s.ActiveTest != nil && s.ActiveTest.Running ||
+	if s.Profile != "tundra" || !s.Connected || !s.WiCAN || s.Demo || s.Busy || s.ActiveTest != nil && s.ActiveTest.Running ||
 		read == nil || a.driver != strconv.Itoa(read.Category) || err != nil || a.port == "" {
 		return 0, 0, false
 	}

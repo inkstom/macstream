@@ -31,13 +31,13 @@ func TestBusFramesAndClearTargets(t *testing.T) {
 		t.Fatal("accepted an address the scan didn't report")
 	}
 	demo := diag.NewDemo()
-	results := clearCodes(diag.Session{Bus: demo, Address: 0x7E0}, targets)
+	results := clearCodes(diag.Session{Bus: demo, Address: 0x7E0}, targets, "other")
 	if len(results) != 2 || !strings.HasPrefix(results[0].Result, "Not cleared: the engine is running") ||
 		results[1].Result != "Not cleared: stopped because the engine is running" || demo.Cleared[0x7B0] {
 		t.Fatalf("results = %+v", results)
 	}
 	demo.EngineOff = true
-	results = clearCodes(diag.Session{Bus: demo, Address: 0x7E0}, targets)
+	results = clearCodes(diag.Session{Bus: demo, Address: 0x7E0}, targets, "other")
 	if results[0].Module != "Powertrain ECU" || results[0].Result != "Cleared" || results[1].Result != "Cleared" {
 		t.Fatalf("results = %+v", results)
 	}

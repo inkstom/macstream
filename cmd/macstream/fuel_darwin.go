@@ -62,7 +62,7 @@ func readInjection(bus diag.Bus) (float64, error) {
 
 // updateFuel adds the latest Live Data sample to a running trip.
 func updateFuel(session diag.Session, signals []diag.Signal, state *viewState) {
-	if state.Fuel == nil {
+	if state.Profile != "tundra" || state.Fuel == nil {
 		return
 	}
 	last := func(pid byte) (float64, bool) {

@@ -27,14 +27,13 @@ func TestToyotaCodeName(t *testing.T) {
 
 // The Demo vehicle stores P0420, so a Tundra scan names it and a scan for another vehicle does not.
 func TestScanNamesToyotaCodes(t *testing.T) {
-	dir := t.TempDir() // scan saves a session; keep it out of the real Saved Data
-	sessionDir = func() (string, error) { return dir, nil }
-	for _, tundra := range []bool{true, false} {
-		var state viewState
-		scan(diag.Session{Bus: diag.NewDemo(), Address: 0x7E0}, &state, tundra)
+	temporaryScanSessions(t)
+	for _, profile := range []string{"standard", "other", "tundra"} {
+		state := viewState{Profile: profile}
+		scan(diag.Session{Bus: diag.NewDemo(), Address: 0x7E0}, &state)
 		detail := state.Modules[0].Codes[0].Detail
-		if named := strings.HasPrefix(detail, "Toyota: Catalyst System Efficiency Below Threshold Bank 1 · "); named != tundra {
-			t.Errorf("tundra %v: stored code detail = %q", tundra, detail)
+		if named := strings.HasPrefix(detail, "Toyota: Catalyst System Efficiency Below Threshold Bank 1 · "); named != (profile == "tundra") {
+			t.Errorf("%s: stored code detail = %q", profile, detail)
 		}
 	}
 }

@@ -48,6 +48,7 @@ type evidenceReading struct {
 }
 
 type viewState struct {
+	Profile                                 string
 	Status, Adapter, VIN, Details, ScanTime string
 	LiveError                               string
 	ActiveTestResult                        string
@@ -88,7 +89,12 @@ type viewState struct {
 	SaveError                               string
 }
 
-var actions = make(chan action, 8)
+type queuedAction struct {
+	action
+	connection uint64
+}
+
+var actions = make(chan queuedAction, 8)
 
 //go:embed tundra_catalog.json
 var tundraCatalog string
@@ -235,17 +241,24 @@ func macstream_about() *C.char {
 
 //export macstream_action
 func macstream_action(name, driver, path, port, address *C.char) {
-	if C.GoString(name) == "discover-stop" {
+	connection := connectionID.Load()
+	kind := C.GoString(name)
+	if kind == "vehicle-profile" && !profileReady.Load() {
+		return
+	}
+	if kind == "discover-stop" {
 		discoveryStop.Store(true)
 		return
 	}
+	a := action{kind, C.GoString(driver), C.GoString(path), C.GoString(port), C.GoString(address)}
 	select {
-	case actions <- action{C.GoString(name), C.GoString(driver), C.GoString(path), C.GoString(port), C.GoString(address)}:
+	case actions <- queuedAction{a, connection}:
 	default:
 	}
 }
 
 func publish(state viewState) {
+	profileReady.Store(state.profileIdle())
 	data, err := json.Marshal(state)
 	if err != nil {
 		return
@@ -392,7 +405,8 @@ func localDriver(kwp bool) string {
 func runDiagnostics() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	state := viewState{Status: "Disconnected"}
+	var state viewState
+	state.resetConnection()
 	var session diag.Session
 	var signals []diag.Signal
 	var demo diag.Demo
@@ -423,24 +437,30 @@ func runDiagnostics() {
 		demoSettings[option.Key] = option.DemoDefault
 	}
 	signalMap := loadSignalMap()
-	toyotaCodes := false // the last scan was for the 2023 Tundra profile, so the rescan after clearing names codes too
 	ticker := time.NewTicker(950 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
-		case a := <-actions:
+		case queued := <-actions:
+			if !state.accepts(queued) {
+				continue
+			}
+			a := queued.action
 			switch a.name {
+			case "vehicle-profile":
+				state.selectProfile(a)
 			case "connect", "demo":
 				if state.Connected {
 					continue
 				}
-				state = viewState{Status: "Connecting…", Busy: true}
+				state.resetConnection()
+				state.Status, state.Busy = "Connecting…", true
 				publish(state)
 				var err error
 				if a.name == "demo" {
 					demo = diag.NewDemo()
 					session = diag.Session{Bus: demo, Address: 0x7E0}
-					state.Demo, state.Adapter = true, "Simulated Toyota · CAN"
+					state.Demo, state.Profile, state.Adapter = true, "tundra", "Simulated Toyota · CAN"
 					state.DemoSettings = demoSettings
 					state.Body = []bodyReading{
 						{"Front left door lock", "Locked"}, {"Front right door lock", "Unlocked"},
@@ -471,7 +491,9 @@ func runDiagnostics() {
 						state.Status, state.Details = "Adapter connected", state.LiveError
 					}
 					if !session.KLine {
-						state.VIN, _ = session.VIN()
+						if vin, err := session.VIN(); err == nil {
+							state.setVIN(vin)
+						}
 					}
 				}
 				readVoltage(session, &state)
@@ -480,8 +502,7 @@ func runDiagnostics() {
 					continue
 				}
 				state.ClearResults = nil
-				toyotaCodes = a.driver == "tundra" // driver: the vehicle profile
-				scan(session, &state, toyotaCodes)
+				scan(session, &state)
 			case "live":
 				if state.Connected && state.WiCAN && len(signals) == 0 {
 					state.Busy = true
@@ -760,9 +781,9 @@ func runDiagnostics() {
 				state.Busy, state.Live = true, false
 				publish(state)
 				readVoltage(session, &state)
-				state.ClearResults = clearCodes(session, targets)
+				state.ClearResults = clearCodes(session, targets, state.Profile)
 				// Rescan so the page shows what the modules report now, not what was asked.
-				scan(session, &state, toyotaCodes)
+				scan(session, &state)
 				if r, err := session.Readiness(); err == nil {
 					state.Readiness, state.ReadinessError, state.ReadinessTime = &r, "", time.Now().Format(time.RFC3339)
 				}
@@ -816,7 +837,7 @@ func runDiagnostics() {
 				if vin, err := session.VIN(); err != nil {
 					state.Details = "Couldn't read the VIN: " + err.Error()
 				} else {
-					state.VIN = vin
+					state.setVIN(vin)
 				}
 				state.Busy = false
 			case "logging":
@@ -829,28 +850,11 @@ func runDiagnostics() {
 				continue
 			case "disconnect":
 				endTest("Stopped on disconnect")
-				state.ActiveTest = nil
 				if session.Bus != nil {
 					session.Bus.Close()
 					session, signals = diag.Session{}, nil
 				}
-				state.Status, state.Connected, state.Live = "Disconnected", false, false
-				state.Signals, state.Details, state.LiveError = nil, "", ""
-				state.Body, state.Openings = nil, nil
-				state.Evidence, state.EvidenceTime, state.EvidencePreviousTime, state.EvidenceChanges = nil, "", "", 0
-				state.SignalMap, state.SignalMapTime, state.SignalMapPreviousTime, state.SignalMapChanges = nil, "", "", 0
-				state.ModuleRead = nil
-				state.LightingBaseline = nil
-				clear(foundRoutes) // the next connection may be another truck
-				state.Voltage, state.Readiness, state.ReadinessError, state.ReadinessTime, state.ClearResults = "", nil, "", "", nil
-				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
-				state.MonitorTests, state.MonitorTestsError, state.MonitorTestsTime = nil, "", ""
-				state.Calibrations, state.CalibrationsError, state.CalibrationsTime = nil, "", ""
-				state.Fuel = nil
-				state.CustomizeReads, state.DemoSettings = nil, nil
-				state.MechanicalWindowClose = nil
-				state.DemoAppliedSetting, state.ActiveTestResult = "", ""
-				state.DemoLampRunning = false
+				state.resetConnection()
 				demoLampDone = nil
 			case "quit":
 				endTest("Stopped on quit")
@@ -1072,26 +1076,32 @@ func loadSignals(session diag.Session, state *viewState) []diag.Signal {
 	return signals
 }
 
-func scan(session diag.Session, state *viewState, toyotaCodes bool) {
+func scan(session diag.Session, state *viewState) {
 	state.Busy, state.Live, state.Modules, state.ScanTime = true, false, nil, ""
 	publish(*state)
 	if state.WiCAN && state.VIN == "" {
-		state.VIN, _ = session.VIN()
+		if vin, err := session.VIN(); err == nil {
+			state.setVIN(vin)
+		}
 	}
 	readVoltage(session, state)
 	report := func(module diag.Module) {
-		if toyotaCodes {
+		if state.Profile == "tundra" {
 			nameToyotaCodes(&module)
 		}
 		state.Modules = append(state.Modules, module)
 		publish(*state)
 	}
 	// A WiCAN reaches the Tundra's modules behind the body gateway too, so the 2023 Tundra profile reads all of them.
-	if bus, ok := unwrap(session.Bus).(*wican.Client); ok && toyotaCodes {
+	bus, _ := unwrap(session.Bus).(*wican.Client)
+	switch {
+	case state.Profile == "tundra" && bus != nil:
 		session.ScanPowertrain(report)
 		scanTundraModules(bus, loadSignalMap(), report)
-	} else {
+	case state.Profile == "other" || state.Profile == "tundra":
 		session.Scan(report)
+	default:
+		session.ScanPowertrain(report)
 	}
 	state.Busy, state.ScanTime = false, time.Now().Format(time.RFC3339)
 	record(state, savedSession{Kind: "scan", Time: state.ScanTime, Modules: state.Modules})
