@@ -2,6 +2,8 @@
 
 MacStream is a native macOS diagnostic app for Toyota vehicles. Read powertrain trouble codes, graph live data, and compare saved sessions. Connect over WiCAN Pro, Bluetooth LE, or a supported J2534 driver. The app uses Go and AppKit.
 
+Before making changes, read [Contributing to MacStream](CONTRIBUTING.md), including the [AI contribution rules](CONTRIBUTING.md#using-ai-tools).
+
 ## Choose a vehicle profile
 
 Start with **Toyota · Standard OBD-II**. The vehicle, market, powertrain, and adapter determine which readings are available. MacStream does not have enhanced diagnostics for every Toyota.
