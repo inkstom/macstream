@@ -6,4 +6,4 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) before editing. Check `git status -sb` a
 - Use simulated adapters by default. Get explicit permission for each live vehicle operation. Permission to read does not cover clearing codes, changing settings, or running Active Tests.
 - Fix generated data in its generator under `script/`. If the source catalog is missing, report that instead of guessing values.
 
-Run the [checks for your change](CONTRIBUTING.md#before-opening-a-pr). Review the staged diff and remove unrelated edits. Report what you tested and what you skipped. Leave the [human review checkboxes](.github/pull_request_template.md) unchecked.
+Run `./script/check.sh` until it passes. [Make one change](prompts/make-a-change.md) is the full flow from issue to pull request. Review the staged diff and remove unrelated edits. Report what you tested and what you skipped. Leave the [human review checkboxes](.github/pull_request_template.md) unchecked.

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/hex"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -76,6 +78,27 @@ func TestSessionsSaveCompareAndExport(t *testing.T) {
 	for _, name := range []string{"../escape.json", "/etc/passwd", "notes.txt", ""} {
 		if _, err := loadSession(name); err == nil {
 			t.Fatalf("loaded %q", name)
+		}
+	}
+}
+
+func TestPublicReportRemovesVehicleIdentity(t *testing.T) {
+	const full = "5TFDY5F11PX000001"
+	vinHex := strings.ToUpper(hex.EncodeToString([]byte(full)))
+	report := publicReport(savedSession{Title: "ECU Evidence", Name: "Grandpa's truck", VIN: full, Adapter: "WiCAN Pro", Time: "2026-12-05T13:42:07-05:00",
+		Rows: []evidenceReading{
+			{Module: "Engine", Name: "0xF190 · VIN", Status: "READ OK", Detail: fmt.Sprintf("% X", []byte(full))},
+			{Module: "Engine", Name: "Mode 09 VIN", Status: "READ OK", Detail: full, Evidence: vinHex},
+			{Module: "Main Body", Name: "0x101A · Door", Status: "READ OK", Detail: "01"},
+		}})
+	for _, leak := range []string{full, "000001", "Grandpa", "13:42", "35 54 46"} {
+		if strings.Contains(report, leak) {
+			t.Errorf("public report contains %q:\n%s", leak, report)
+		}
+	}
+	for _, want := range []string{"VIN: 5TFDY5F11PX******\n", "Time: 2026-12-05\n", "0x101A · Door\n      READ OK · 01"} {
+		if !strings.Contains(report, want) {
+			t.Errorf("public report lacks %q:\n%s", want, report)
 		}
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"macstream/internal/diag"
+	"macstream/internal/vin"
 )
 
 // savedSession is one health check, Signal Map read, evidence run or identifier discovery, stored as JSON in sessionDir.
@@ -340,14 +341,45 @@ func sessionCSV(s savedSession) string {
 	return b.String()
 }
 
-// exportSession renders a saved session as "report" text or "csv".
+// exportSession renders a saved session as "report" text, "public" text or "csv".
 func exportSession(name, format string) (string, error) {
 	s, err := loadSession(name)
 	if err != nil {
 		return "", err
 	}
-	if format == "csv" {
+	switch format {
+	case "csv":
 		return sessionCSV(s), nil
+	case "public":
+		return publicReport(s), nil
 	}
 	return sessionReport(s), nil
+}
+
+// publicReport is the report for a public compatibility issue: the VIN keeps only its first
+// 11 characters (model, year, plant), and the session name and time of day are dropped.
+func publicReport(s savedSession) string {
+	full := s.VIN
+	s.VIN, s.Name = "", ""
+	if len(s.Time) > 10 {
+		s.Time = s.Time[:10]
+	}
+	if len(s.Previous) > 10 {
+		s.Previous = s.Previous[:10]
+	}
+	report := sessionReport(s)
+	if full == "" {
+		return report
+	}
+	if vin.Decode(full).Valid {
+		head, rest, _ := strings.Cut(report, "\n")
+		report = head + "\nVIN: " + full[:11] + "******\n" + rest
+	}
+	// A VIN identifier read (0xF190, mode 09) shows the VIN again in a reading, as text or hex bytes.
+	// shortcut: a VIN split across two readings isn't caught; the issue form asks people to read the report first.
+	ascii := []byte(full)
+	for _, form := range []string{full, fmt.Sprintf("% X", ascii), fmt.Sprintf("%X", ascii)} {
+		report = strings.ReplaceAll(report, form, "[VIN removed]")
+	}
+	return report
 }

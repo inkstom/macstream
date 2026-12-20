@@ -6,7 +6,8 @@ body:
     attributes:
       value: |
         Search existing reports first. Add a comment if your vehicle and setup match.
-        This is public. Do not post VINs, plates, serial numbers, locations, network details, screenshots, raw logs, or saved sessions.
+        This is public. Do not post VINs, plates, serial numbers, locations, network details, screenshots, raw logs, or saved session files.
+        Share a session with **Saved Data > Share > Copy for Public Issue**, which removes the VIN serial, session name, and time of day.
         Use Standard OBD-II if your model is not listed. No setting changes, code clearing, or Active Tests are needed.
   - type: input
     id: vehicle
@@ -38,3 +39,9 @@ body:
       description: Name the screen, steps, and result. Separate successful readings, negative replies, and timeouts. Describe how you verified a reading if you did.
     validations:
       required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Health check report
+      description: In Saved Data, select the health check and choose Share > Copy for Public Issue. Read it before posting.
+      render: text

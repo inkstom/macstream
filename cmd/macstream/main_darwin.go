@@ -194,7 +194,7 @@ func macstream_session(first, second *C.char) *C.char {
 	return C.CString(string(data))
 }
 
-// macstream_session_export returns a saved session as "report" text or "csv", or an empty string if it can't be read.
+// macstream_session_export returns a saved session as "report" or "public" text or "csv", or an empty string if it can't be read.
 //
 //export macstream_session_export
 func macstream_session_export(name, format *C.char) *C.char {

@@ -35,8 +35,8 @@ func TestSessionOverELM327(t *testing.T) {
 		"0902": "7E8 10 14 49 02 01 35 54 46\r7E8 21 44 59 35 46 31 31\r7E8 22 50 58 30 30 30 30\r7E9 03 7F 09 11\r7E8 23 30 31 00 00 00 00\r\r",
 		"0100": "7E8 06 41 00 00 18 00 00\r\r",
 		// Response pending, then the real reply.
-		"010C": "7E8 03 7F 01 78\r7E8 04 41 0C 1A F8\r\r",
-		"03":   "7E8 04 43 01 04 20\r\r",
+		"010C":     "7E8 03 7F 01 78\r7E8 04 41 0C 1A F8\r\r",
+		"03":       "7E8 04 43 01 04 20\r\r",
 		"190202FF": "",
 	}}
 	bus, err := Open(adapter)

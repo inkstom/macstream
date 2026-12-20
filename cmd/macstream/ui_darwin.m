@@ -612,7 +612,7 @@ static Dashboard *dashboard;
     NSMenuItem *file = [NSMenuItem new];
     [menuBar addItem:file];
     file.submenu = [[NSMenu alloc] initWithTitle:@"File"];
-    for (NSArray *item in @[@[@"Copy Report", @"shareCopy:"], @[@"Export as PDF…", @"sharePDF:"], @[@"Export as CSV…", @"shareCSV:"]]) {
+    for (NSArray *item in @[@[@"Copy Report", @"shareCopy:"], @[@"Copy for Public Issue", @"sharePublic:"], @[@"Export as PDF…", @"sharePDF:"], @[@"Export as CSV…", @"shareCSV:"]]) {
         NSMenuItem *entry = [file.submenu addItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:@""];
         entry.target = self;
         entry.representedObject = @"page";
@@ -1462,7 +1462,7 @@ static Dashboard *dashboard;
 - (NSPopUpButton *)shareMenu:(NSString *)kind {
     NSPopUpButton *menu = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:YES];
     [menu addItemWithTitle:@"Share"];
-    for (NSArray *item in @[@[@"Copy Report", @"shareCopy:"], @[@"Export as PDF…", @"sharePDF:"], @[@"Export as CSV…", @"shareCSV:"]]) {
+    for (NSArray *item in @[@[@"Copy Report", @"shareCopy:"], @[@"Copy for Public Issue", @"sharePublic:"], @[@"Export as PDF…", @"sharePDF:"], @[@"Export as CSV…", @"shareCSV:"]]) {
         NSMenuItem *entry = [menu.menu addItemWithTitle:item[0] action:NSSelectorFromString(item[1]) keyEquivalent:@""];
         entry.target = self;
         entry.representedObject = kind;
@@ -1489,7 +1489,7 @@ static Dashboard *dashboard;
     if (item.action == @selector(selectVehicle:)) return [self canChangeVehicle] && !self.window.attachedSheet;
     if (item.action == @selector(trashSessions:)) return [self chosenSessions].count > 0;
     if (item.action == @selector(renameSession:)) return [self chosenSessions].count == 1;
-    if (item.action == @selector(shareCopy:) || item.action == @selector(sharePDF:) || item.action == @selector(shareCSV:))
+    if (item.action == @selector(shareCopy:) || item.action == @selector(sharePublic:) || item.action == @selector(sharePDF:) || item.action == @selector(shareCSV:))
         return [self shareFileFor:item] != nil;
     return YES;
 }
@@ -1508,9 +1508,12 @@ static Dashboard *dashboard;
     [alert beginSheetModalForWindow:self.window completionHandler:nil];
 }
 
-- (void)shareCopy:(NSMenuItem *)item {
+- (void)shareCopy:(NSMenuItem *)item { [self copyShare:item format:@"report"]; }
+- (void)sharePublic:(NSMenuItem *)item { [self copyShare:item format:@"public"]; }
+
+- (void)copyShare:(NSMenuItem *)item format:(NSString *)format {
     NSString *file = [self shareFileFor:item];
-    NSString *report = file ? [self exportFile:file format:@"report"] : @"";
+    NSString *report = file ? [self exportFile:file format:format] : @"";
     if (!report.length) return [self shareFailed:file];
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setString:report forType:NSPasteboardTypeString];
