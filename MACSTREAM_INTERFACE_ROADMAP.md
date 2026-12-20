@@ -4,13 +4,16 @@ MacStream should read like a shop tool: dense where data matters, calm everywher
 
 ## In place
 
+- **Catalog** pages through fields, settings and test definitions by profile and module. It never sends commands. **Modules** counts positive replies and short fields. The offline `--compare-captures` check uses the same module definitions.
+- **Read Main Body** includes seven additional switch probes. **Change Setting** offers same-connection restore for three lighting preferences after a valid read. Offline tested only; switch meanings and changes still need physical confirmation.
+
 - Sidebar navigation with **Home**, **Diagnostics** and **2023 Tundra** groups, ⌘1–⌘9 in the **Go** menu, and the page name in the window subtitle.
 - **Home** shows the vehicle session, a health check summary (modules, modules with codes, trouble codes) and quick access to each page. **Run Health Check** opens **Trouble Codes** and scans.
-- Toolbar search (⌘F) across pages, trouble codes from the last scan, vehicle options, 239 Signal Map records and 45 Catalog operations. Every word must match. A result opens its page with the option selected or the list filtered.
+- Toolbar search (⌘F) across pages, trouble codes from the last scan, vehicle options, 239 Signal Map records, all Catalog fields and Active Test descriptions, and 45 highlights. Every word must match. A result opens its page with the option selected or the list filtered.
 - **Signal Map** lists every known record before the first read and has a filter field. Each module heading labels the **Value** and **Evidence** columns, and evidence chips share one fixed width.
 - **Home** has an **ECU list** from the last scan: one row per module with **OK**, a code count, **NO RESPONSE** or **ERROR**.
 - Search scopes `code:`, `did:` (or `id:`) and `module:`, plus **Recent Searches** in the search field menu. A search is saved there when you open one of its results.
-- Cross-links: a Signal Map record opens its Catalog entry. A Catalog entry opens its Signal Map record or Customize option. A Customize option opens its Catalog entry.
+- Cross-links: a Signal Map record opens its Catalog entry. A Catalog highlight opens its Signal Map record or Customize option. A Customize option opens its Catalog entry.
 - A status bar shows session state, a busy spinner, the adapter and the VIN.
 - **Search and Actions** (⌘K) adds commands to the search index: **Run Health Check**, **Read All Signal Map Records**, **Start Live Data**, **Read ECU Evidence**, **Copy Diagnostic Report** and **Try Demo**. ↑ and ↓ move through the results, and Return opens or runs the highlighted one.
 - **Trouble Codes** explains each code's structure under the code: system, SAE generic or manufacturer specific, and the subsystem for P0 codes. UDS codes also show the failure type byte and ISO 14229 status bits. Per-code text is not shown, because we don't have a sourced list yet.

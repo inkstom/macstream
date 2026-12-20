@@ -38,13 +38,14 @@ type catalogModule struct {
 
 // moduleRead is the last read from the Modules page. Rows fill in as each identifier answers.
 type moduleRead struct {
-	Category      int
-	Time          string
-	Done, Total   int // identifiers read so far, and in this read
-	Rows          []moduleReading
-	Status, Error string `json:",omitempty"`
-	Note          string `json:",omitempty"` // the outcome of a Customize change made after the read
-	Route         string `json:",omitempty"` // where a searched module answered
+	Category       int
+	Time           string
+	Done, Total    int // identifiers read so far, and in this read
+	Replies, Short int // positive identifiers and fields whose bit ranges exceed a reply
+	Rows           []moduleReading
+	Status, Error  string `json:",omitempty"`
+	Note           string `json:",omitempty"` // the outcome of a Customize change made after the read
+	Route          string `json:",omitempty"` // where a searched module answered
 }
 
 // moduleReading is one field's value; Field indexes the module's fields in tundra_modules.json.
@@ -189,16 +190,27 @@ func readModule(bus *wican.Client, category int, fields []int, samples []signalE
 		var data []byte
 		switch {
 		case err != nil:
+		case bus != nil && category == 449 && lightingValueCount(uint16(id)) > 0:
+			data, err = readLighting(bus, uint16(id))
 		case bus != nil:
 			data, err = readID(uint16(id))
 		default:
 			data, err = demoSample(samples, module.Name, did)
 		}
-		status, _ := readStatus(data, err)
+		response, _ := readStatus(data, err)
+		if err == nil && len(data) > 0 {
+			read.Replies++
+		}
 		for _, index := range byDID[did] {
+			status := response
 			value := ""
 			if err == nil {
-				value = decodeField(module.Fields[index], data)
+				f := module.Fields[index]
+				value = decodeField(f, data)
+				if len(data) == 0 || len(f.Bits) == 2 && f.Bits[1]/8 >= len(data) {
+					status = "SHORT REPLY"
+					read.Short++
+				}
 			}
 			read.Rows = append(read.Rows, moduleReading{Field: index, Value: value, Status: status})
 		}

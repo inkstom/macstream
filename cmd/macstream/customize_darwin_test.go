@@ -32,6 +32,10 @@ func TestWriteSetting(t *testing.T) {
 		}
 		var request map[string]string
 		json.NewDecoder(r.Body).Decode(&request)
+		if request["cmd"] == "010C" {
+			io.WriteString(w, `{"ok":true,"payload":"04 41 0C 00 00"}`)
+			return
+		}
 		if request["type"] == "std" {
 			io.WriteString(w, `{"ok":true,"payload":"03 41 0D `+speed+`"}`)
 			return
@@ -63,15 +67,15 @@ func TestWriteSetting(t *testing.T) {
 			}
 		}
 	}
-	if _, _, err := writeSetting(session, bus, body, 0, 1); err == nil || !strings.Contains(err.Error(), "Customize lists") {
+	if _, _, err := writeSetting(session, bus, body, 0, 1, "Disable"); err == nil || !strings.Contains(err.Error(), "Customize lists") {
 		t.Fatalf("non-Customize field: %v", err)
 	}
 	speed = "0C"
-	if _, _, err := writeSetting(session, bus, body, index, 1); err == nil || !strings.Contains(err.Error(), "12 km/h") || len(cmds) != 0 {
+	if _, _, err := writeSetting(session, bus, body, index, 1, "Disable"); err == nil || !strings.Contains(err.Error(), "12 km/h") || len(cmds) != 0 {
 		t.Fatalf("moving: %v, commands %v", err, cmds)
 	}
 	speed = "00"
-	back, message, err := writeSetting(session, bus, body, index, 1)
+	back, message, err := writeSetting(session, bus, body, index, 1, "Disable")
 	if err != nil || !bytes.Equal(back, []byte{0x01}) || !strings.Contains(message, "is now Enable") {
 		t.Fatalf("write = % X, %q, %v", back, message, err)
 	}
@@ -79,7 +83,7 @@ func TestWriteSetting(t *testing.T) {
 		t.Fatalf("commands = %s", got)
 	}
 	cmds = nil
-	if _, message, err := writeSetting(session, bus, body, index, 1); err != nil || !strings.Contains(message, "already") || len(cmds) != 1 {
+	if _, message, err := writeSetting(session, bus, body, index, 1, "Enable"); err != nil || !strings.Contains(message, "already") || len(cmds) != 1 {
 		t.Fatalf("unchanged write = %q, %v, %v", message, err, cmds)
 	}
 }

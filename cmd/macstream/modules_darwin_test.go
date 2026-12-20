@@ -179,7 +179,7 @@ func TestReadModuleDemo(t *testing.T) {
 	}
 	var updates int
 	read := readModule(nil, 449, []int{lock, unknown, lock}, loadSignalMap(), func(moduleRead) { updates++ })
-	if read.Total != 2 || read.Done != 2 || updates != 2 || len(read.Rows) != 3 {
+	if read.Total != 2 || read.Done != 2 || read.Replies != 1 || read.Short != 0 || updates != 2 || len(read.Rows) != 3 {
 		t.Fatalf("read = %+v, updates %d", read, updates)
 	}
 	if r := read.Rows[0]; r.Field != lock || r.Value != "Unlock" || r.Status != "READ OK" {

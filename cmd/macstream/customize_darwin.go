@@ -57,10 +57,118 @@ func setBits(data []byte, first, last int, value uint64) []byte {
 	return out
 }
 
+// Restrict restore to three whole-byte Main Body lighting preferences.
+func lightingValueCount(id uint16) int {
+	switch id {
+	case 0x221B, 0x2275:
+		return 2
+	case 0x2276:
+		return 4
+	}
+	return 0
+}
+
+func readLighting(bus *wican.Client, id uint16) ([]byte, error) {
+	count := lightingValueCount(id)
+	if count == 0 {
+		return nil, errors.New("not a supported lighting preference")
+	}
+	data, err := bus.ReadCustomizeRecord(id)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) != 1 || int(data[0]) >= count {
+		return nil, fmt.Errorf("unexpected lighting record for 0x%04X", id)
+	}
+	return data, nil
+}
+
+func (f moduleField) lightingCode(label string) (byte, bool) {
+	id, err := strconv.ParseUint(strings.TrimPrefix(f.DID, "0x"), 16, 16)
+	code, known := stateCode(f, label)
+	return code, err == nil && known && int(code) < lightingValueCount(uint16(id))
+}
+
+func (s *viewState) rememberLighting() {
+	read := s.ModuleRead
+	if !s.Connected || !s.WiCAN || s.Demo || read == nil || read.Category != 449 {
+		return
+	}
+	module := loadModules()[449]
+	for _, row := range read.Rows {
+		if row.Status != "READ OK" || s.LightingBaseline[row.Field] != "" {
+			continue
+		}
+		f := module.Fields[row.Field]
+		if _, valid := f.lightingCode(row.Value); !valid {
+			continue
+		}
+		if s.LightingBaseline == nil {
+			s.LightingBaseline = make(map[int]string)
+		}
+		s.LightingBaseline[row.Field] = row.Value
+	}
+}
+
+// Bind the sheet to the displayed read. Restore resolves the original choice here, never from a UI-supplied code.
+func (s *viewState) confirmedSetting(a action) (index int, code int64, confirmed bool) {
+	read := s.ModuleRead
+	index, err := strconv.Atoi(a.path)
+	if !s.Connected || !s.WiCAN || s.Demo || s.Busy || s.ActiveTest != nil && s.ActiveTest.Running ||
+		read == nil || a.driver != strconv.Itoa(read.Category) || err != nil || a.port == "" {
+		return 0, 0, false
+	}
+	for _, row := range read.Rows {
+		if row.Field != index || row.Status != "READ OK" || row.Value != a.port {
+			continue
+		}
+		f := loadModules()[read.Category].Fields[index]
+		if a.name == "customize-restore" {
+			original := s.LightingBaseline[index]
+			if read.Category != 449 || original == "" || original != a.address || original == row.Value {
+				return 0, 0, false
+			}
+			code, ok := f.lightingCode(original)
+			return index, int64(code), ok
+		}
+		if _, lighting := f.lightingCode(row.Value); read.Category == 449 && lighting && s.LightingBaseline[index] == "" {
+			return 0, 0, false
+		}
+		code, err = strconv.ParseInt(a.address, 10, 64)
+		if a.name == "customize-write" && err == nil && code >= 0 {
+			for _, choice := range f.States {
+				if choice[0] == float64(code) && choice[1] != row.Value {
+					return index, code, true
+				}
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// Require exact-length live PID replies. Session.EngineOff permits an unavailable RPM.
+func checkSettingConditions(session diag.Session) error {
+	speed, err := session.Bus.Request(session.Address, 1, 0x0D)
+	if err != nil || len(speed) != 3 || speed[0] != 0x41 || speed[1] != 0x0D {
+		return errors.New("could not verify vehicle speed")
+	}
+	if speed[2] != 0 {
+		return fmt.Errorf("the truck reads %d km/h; change settings only while it is stopped", speed[2])
+	}
+	rpm, err := session.Bus.Request(session.Address, 1, 0x0C)
+	if err != nil || len(rpm) != 4 || rpm[0] != 0x41 || rpm[1] != 0x0C {
+		return errors.New("could not verify engine speed")
+	}
+	if rpm[2] != 0 || rpm[3] != 0 {
+		return diag.ErrEngineRunning
+	}
+	return nil
+}
+
 // writeSetting changes one Customize setting: it reads the record, changes only that field's bits to the chosen
-// state, writes the record back in the extended session and reads it again. It refuses unless the truck reads 0 km/h.
+// state, writes the record back in the extended session and reads it again. It requires a stop and zero RPM.
 // It returns the record as read back, so the page can show every field in it as the truck now reports it.
-func writeSetting(session diag.Session, bus *wican.Client, category, index int, code int64) ([]byte, string, error) {
+func writeSetting(session diag.Session, bus *wican.Client, category, index int, code int64, expected string) ([]byte, string, error) {
 	module, ok := loadModules()[category]
 	if !ok || index < 0 || index >= len(module.Fields) || !customizeFields(module)[index] {
 		return nil, "", errors.New("MacStream changes only the settings in this module's Customize lists")
@@ -80,40 +188,47 @@ func writeSetting(session diag.Session, bus *wican.Client, category, index int, 
 	if !ok {
 		return nil, "", fmt.Errorf("read %s first so MacStream knows where it answers", module.Name)
 	}
-	if speed, err := session.ReadSignal(diag.Signals[1]); err != nil {
-		return nil, "", fmt.Errorf("could not read vehicle speed first: %w", err)
-	} else if speed != 0 {
-		return nil, "", fmt.Errorf("the truck reads %.0f km/h; change settings only while it is stopped", speed)
+	if err := checkSettingConditions(session); err != nil {
+		return nil, "", err
 	}
 	id, err := strconv.ParseUint(strings.TrimPrefix(f.DID, "0x"), 16, 16)
 	if err != nil {
 		return nil, "", err
 	}
-	current, err := bus.ReadRouteDataID(route, uint16(id))
+	read := func() ([]byte, error) { return bus.ReadRouteDataID(route, uint16(id)) }
+	if count := lightingValueCount(uint16(id)); category == 449 && count > 0 {
+		if module.Name != "Main Body" || f.Bits[0] != 0 || f.Bits[1] != 7 || code >= int64(count) || len(f.States) != count {
+			return nil, "", errors.New("unsupported lighting field")
+		}
+		read = func() ([]byte, error) { return readLighting(bus, uint16(id)) }
+	}
+	current, err := read()
 	if err != nil {
 		return nil, "", fmt.Errorf("could not read the current record: %w", err)
 	}
 	if f.Bits[1]/8 >= len(current) {
 		return current, "", fmt.Errorf("the record is %d bytes, too short for this setting", len(current))
 	}
-	if decodeField(f, current) == label {
+	if now := decodeField(f, current); now != expected || strings.HasPrefix(now, "Raw ") {
+		return nil, "", errors.New("current value is unknown or has changed")
+	}
+	if expected == label {
 		return current, label + " was already set.", nil
 	}
 	writeErr := bus.WriteRouteDataID(route, uint16(id), setBits(current, f.Bits[0], f.Bits[1], uint64(code)))
-	// A lost reply can still leave the module changed, so the read-back decides the outcome.
-	back, readErr := bus.ReadRouteDataID(route, uint16(id))
+	// Read back even after a lost reply. Never retry an uncertain write.
+	back, readErr := read()
 	if readErr != nil {
 		return nil, "", fmt.Errorf("could not read the setting back after the write: %w", errors.Join(writeErr, readErr))
 	}
 	if now := decodeField(f, back); now != label {
 		if writeErr != nil {
-			return back, "", fmt.Errorf("setting unchanged (%s): %w", now, writeErr)
+			return back, "", fmt.Errorf("read back %s after the write attempt: %w", now, writeErr)
 		}
 		return back, "", fmt.Errorf("the module accepted the write but still reads %s", now)
 	}
-	message := fmt.Sprintf("%s is now %s, read back from %s.", f.Label, label, route)
 	if writeErr != nil {
-		message += " The module did not confirm returning to the default session: " + writeErr.Error()
+		return back, "", fmt.Errorf("read back %s, but the write or session was not confirmed: %w", label, writeErr)
 	}
-	return back, message, nil
+	return back, fmt.Sprintf("%s is now %s, read back from %s.", f.Label, label, route), nil
 }

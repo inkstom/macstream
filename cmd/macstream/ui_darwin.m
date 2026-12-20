@@ -193,6 +193,13 @@ static BOOL Matches(NSString *text, NSString *query) {
     return YES;
 }
 
+static NSDictionary *CatalogPage(NSString *query, NSString *kind, NSString *scope, int profile, int category, int offset) {
+    char *json = macstream_catalog_search((char *)query.UTF8String, (char *)kind.UTF8String, (char *)scope.UTF8String,
+                                         profile, category, offset);
+    NSData *data = [NSData dataWithBytesNoCopy:json length:strlen(json) freeWhenDone:YES];
+    return Fields([NSJSONSerialization JSONObjectWithData:data options:0 error:NULL]);
+}
+
 static NSString *RecordKey(NSString *module, NSString *identifier) {
     return [NSString stringWithFormat:@"%@|%@", module, identifier];
 }
@@ -232,7 +239,7 @@ static NSArray<NSDictionary *> *Pages(void) {
           @"summary": @"Readiness monitors, emissions test results, calibration IDs, supply voltage, a passive CAN bus check and identifier discovery.", @"keywords": @"readiness monitors emissions MIL check engine mode 06 test results limits pass fail calibration CVN software voltage battery CAN bus frames rate listen identifier discovery DID scan sweep find unlisted"},
         @{@"group": @"2023 Tundra"},
         @{@"title": @"Data List", @"symbol": @"list.bullet.rectangle", @"tab": @3, @"section": @0,
-          @"summary": @"Main Body snapshot: door locks, rear glass and headlight switch.", @"keywords": @"door lock openings hood tailgate main body"},
+          @"summary": @"Main Body snapshot: locks, rear glass and switch inputs.", @"keywords": @"door lock openings hood tailgate main body mirror cargo light illumination"},
         @{@"title": @"Active Tests", @"symbol": @"bolt.horizontal.circle", @"tab": @3, @"section": @1,
           @"summary": @"Run actuator tests such as the interior lamps and front blower.", @"keywords": @"lamp blower actuator control"},
         @{@"title": @"Customize", @"symbol": @"slider.horizontal.3", @"tab": @3, @"section": @2,
@@ -242,7 +249,7 @@ static NSArray<NSDictionary *> *Pages(void) {
         @{@"title": @"ECU Evidence", @"symbol": @"checkmark.seal", @"tab": @3, @"section": @4,
           @"summary": @"Read-only Main Body comparisons with a copyable report.", @"keywords": @"evidence compare report verify"},
         @{@"title": @"Catalog", @"symbol": @"books.vertical", @"tab": @3, @"section": @3,
-          @"summary": @"Every known Tundra operation with its investigation status.", @"keywords": @"operations systems priorities catalog"},
+          @"summary": @"Browse fields, Customize groups, Active Tests and investigation highlights.", @"keywords": @"operations systems priorities catalog"},
         @{@"title": @"Modules", @"symbol": @"cpu", @"tab": @3, @"section": @6,
           @"summary": @"Techstream's ECU menu for each 2023 Tundra profile, with every Data List and its readings.", @"keywords": @"ECU module picker Techstream All Data groups Diagnosis readings field profile HEV"},
     ];
@@ -476,6 +483,8 @@ static NSArray *DisplaySignals(NSArray *signals) {
 @property NSArray<NSView *> *tundraSections;
 @property NSTextField *tundraSession;
 @property NSSearchField *catalogSearch;
+@property NSPopUpButton *catalogKind, *catalogProfile, *catalogModule;
+@property NSButton *catalogPrevious, *catalogNext;
 @property NSTextField *catalogCount;
 @property NSScrollView *catalogScroll;
 @property NSArray<NSDictionary *> *catalogEntries;
@@ -950,6 +959,9 @@ static Dashboard *dashboard;
     NSString *filter = destination[@"filter"];
     if (!filter) return;
     if (self.tundraSection == 3) {
+        [self.catalogKind selectItemWithTitle:destination[@"catalogKind"] ?: @"Highlights"];
+        [self.catalogProfile selectItemAtIndex:0];
+        [self fillCatalogModules];
         self.catalogSearch.stringValue = filter;
         [self filterTundraCatalog];
     } else if (self.tundraSection == 5) {
@@ -1010,7 +1022,7 @@ static Dashboard *dashboard;
     NSMutableArray *sections = [NSMutableArray new];
     NSMutableArray *found = [NSMutableArray new];
     void (^section)(NSString *) = ^(NSString *name) {
-        if (found.count) [sections addObject:@[name, [found copy]]];
+        if (found.count) [sections addObject:@[name, [found copy], @(found.count)]];
         [found removeAllObjects];
     };
     [self.pages enumerateObjectsUsingBlock:^(NSDictionary *page, NSUInteger row, BOOL *stop) {
@@ -1084,14 +1096,22 @@ static Dashboard *dashboard;
                 [found addObject:@{@"title": String(entry[@"title"]), @"detail": detail, @"row": @(catalog),
                                    @"filter": String(entry[@"title"]), @"chip": String(entry[@"status"])}];
         }
-        section(@"Catalog operations");
+        section(@"Catalog highlights");
+        if (![scope isEqual:@"code"]) {
+            NSDictionary *page = CatalogPage(query, @"", scope, 0, 0, 0);
+            for (NSDictionary *entry in Items(page[@"Rows"])) {
+                [found addObject:@{@"title": entry[@"Title"], @"detail": entry[@"Detail"], @"row": @(catalog),
+                                   @"filter": entry[@"Key"], @"catalogKind": entry[@"Kind"]}];
+            }
+            if (found.count) [sections addObject:@[@"Catalog fields and Active Tests", found, page[@"Total"]]];
+        }
     }
 
     self.searchResults = [NSMutableArray new];
     self.searchRows = [NSMutableArray new];
     NSStackView *list = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[]);
     NSUInteger total = 0;
-    for (NSArray *group in sections) total += [group[1] count];
+    for (NSArray *group in sections) total += [group[2] unsignedIntegerValue];
     FullWidth(list, Label([NSString stringWithFormat:@"%lu %@ for “%@”", (unsigned long)total, total == 1 ? @"result" : @"results", typed],
         20, NSFontWeightSemibold, NSColor.labelColor));
     if (!total) FullWidth(list, Note(@"Try a module, code, record ID such as 0x101A, or a word such as lock, window or blower. "
@@ -1099,7 +1119,8 @@ static Dashboard *dashboard;
     NSUInteger limit = 25;
     for (NSArray *group in sections) {
         NSArray *items = group[1];
-        NSTextField *heading = Label([NSString stringWithFormat:@"%@  ·  %lu", group[0], (unsigned long)items.count],
+        NSUInteger matches = [group[2] unsignedIntegerValue];
+        NSTextField *heading = Label([NSString stringWithFormat:@"%@  ·  %lu", group[0], (unsigned long)matches],
             12, NSFontWeightSemibold, NSColor.secondaryLabelColor);
         [list addArrangedSubview:heading];
         [list setCustomSpacing:14 afterView:list.arrangedSubviews[list.arrangedSubviews.count - 2]];
@@ -1123,7 +1144,7 @@ static Dashboard *dashboard;
             [self.searchRows addObject:card];
             FullWidth(list, card);
         }
-        if (items.count > limit) FullWidth(list, Note([NSString stringWithFormat:@"%lu more. Add another word to narrow the search.", (unsigned long)(items.count - limit)]));
+        if (matches > limit) FullWidth(list, Note([NSString stringWithFormat:@"%lu more. Add another word to narrow the search.", (unsigned long)(matches - limit)]));
     }
     return list;
 }
@@ -1857,6 +1878,7 @@ static Dashboard *dashboard;
         Label(@"Main Body", 16, NSFontWeightSemibold, NSColor.labelColor), self.bodyStatus, Spacer(), self.bodyRead
     ]));
     FullWidth(main, self.bodySnapshot);
+    FullWidth(main, Note(@"Mirror, cargo and illumination are switch probes, not outputs. Change one switch, read again, then reset it and recheck."));
     NSStackView *openings = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
     FullWidth(openings, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
         Label(@"Opening probes", 16, NSFontWeightSemibold, NSColor.labelColor), self.openingsStatus, Spacer(), self.openingsRead
@@ -2074,6 +2096,11 @@ static Dashboard *dashboard;
         self.settingHint.stringValue = draft ? @"Apply in Park with the ignition on and engine off."
             : liveCurrent ? readStatus : @"Read the truck’s current setting before making a change.";
     } else {
+        if (wican && (did == 0x221B || did == 0x2275 || did == 0x2276)) {
+            NSString *group = did == 0x221B ? @"Illuminated Entry" : @"Light Control";
+            self.settingHint.stringValue = [NSString stringWithFormat:@"To save a baseline, change or restore: Modules → Main Body → Customize: %@. Filter by 0x%04lX, read and select the row, then choose Change Setting…", group, (unsigned long)did];
+            return;
+        }
         self.settingHint.stringValue = !wican ? @"Connect a WiCAN Pro v6 to read this option from the truck, or use Try Demo to try changing it."
             : did ? @"Read-only in this version." : @"Live read support is pending for this option.";
     }
@@ -2354,23 +2381,114 @@ static Dashboard *dashboard;
     }
 }
 
+- (void)loadModuleCatalog {
+    if (!self.modulesByCategory) {
+        char *json = macstream_modules();
+        NSDictionary *catalog = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:json length:strlen(json) freeWhenDone:YES]
+                                                                options:0 error:NULL];
+        NSMutableDictionary *modules = [NSMutableDictionary new];
+        for (NSDictionary *module in Items(catalog[@"modules"])) modules[module[@"category"]] = module;
+        self.modulesByCategory = modules;
+        self.moduleProfiles = Items(catalog[@"profiles"]);
+    }
+}
+
+- (void)fillCatalogModules {
+    [self.catalogModule removeAllItems];
+    [self.catalogModule addItemWithTitle:@"All modules"];
+    NSDictionary *profile = self.catalogProfile.selectedItem.representedObject;
+    NSArray *modules = [self.modulesByCategory.allValues sortedArrayUsingDescriptors:@[
+        [NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedStandardCompare:)]
+    ]];
+    for (NSDictionary *module in modules) {
+        if (profile && ![profile[@"modules"] containsObject:module[@"category"]]) continue;
+        [self.catalogModule addItemWithTitle:module[@"name"]];
+        self.catalogModule.lastItem.representedObject = module[@"category"];
+    }
+}
+
 - (NSView *)tundraCatalog {
     [self loadReferenceData];
+    [self loadModuleCatalog];
+    self.catalogKind = [NSPopUpButton new];
+    self.catalogKind.accessibilityLabel = @"Catalog section";
+    [self.catalogKind addItemsWithTitles:@[@"Fields", @"Customize", @"Active Tests", @"Highlights"]];
+    self.catalogProfile = [NSPopUpButton new];
+    self.catalogProfile.accessibilityLabel = @"Catalog profile";
+    [self.catalogProfile addItemWithTitle:@"All profiles"];
+    for (NSDictionary *profile in self.moduleProfiles) {
+        [self.catalogProfile addItemWithTitle:[NSString stringWithFormat:@"%@ · %@", profile[@"name"], profile[@"id"]]];
+        self.catalogProfile.lastItem.representedObject = profile;
+    }
+    self.catalogModule = [NSPopUpButton new];
+    self.catalogModule.accessibilityLabel = @"Catalog module";
+    [self fillCatalogModules];
+    for (NSPopUpButton *menu in @[self.catalogKind, self.catalogProfile, self.catalogModule]) {
+        menu.target = self;
+        menu.action = @selector(catalogFilterChanged:);
+    }
+    [self.catalogModule setContentCompressionResistancePriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
     self.catalogSearch = [NSSearchField new];
-    self.catalogSearch.placeholderString = @"Search systems, operations or IDs";
+    self.catalogSearch.placeholderString = @"Search names, groups or IDs";
     self.catalogSearch.accessibilityLabel = @"Search diagnostic catalog";
     self.catalogSearch.delegate = self;
     self.catalogCount = Label(@"", 12, NSFontWeightMedium, NSColor.secondaryLabelColor);
+    self.catalogPrevious = [NSButton buttonWithTitle:@"Previous" target:self action:@selector(showCatalogPage:)];
+    self.catalogNext = [NSButton buttonWithTitle:@"Next" target:self action:@selector(showCatalogPage:)];
     self.catalogScroll = Scroller();
     NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
-    FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 12, @[self.catalogSearch, self.catalogCount]));
+    FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[self.catalogKind, self.catalogProfile, self.catalogModule]));
+    FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[self.catalogSearch, self.catalogCount, self.catalogPrevious, self.catalogNext]));
+    FullWidth(body, Note(@"Reference only. Catalog entries do not confirm installed equipment or enable vehicle commands."));
     FullWidth(body, self.catalogScroll);
     NSView *view = [NSView new];
     Fill(view, body, 0, 0);
     return view;
 }
 
-- (void)filterTundraCatalog {
+- (void)catalogFilterChanged:(id)sender {
+    if (sender == self.catalogProfile) [self fillCatalogModules];
+    [self filterTundraCatalog];
+}
+
+- (void)filterTundraCatalog { [self showCatalogPage:nil]; }
+
+- (void)showCatalogPage:(NSButton *)sender {
+    NSString *kind = self.catalogKind.titleOfSelectedItem;
+    BOOL highlights = [kind isEqual:@"Highlights"];
+    self.catalogModule.hidden = self.catalogProfile.hidden = highlights;
+    self.catalogPrevious.hidden = self.catalogNext.hidden = highlights;
+    if (highlights) {
+        [self showCatalogHighlights];
+        return;
+    }
+    int offset = (int)sender.tag;
+    NSDictionary *page = CatalogPage(Trimmed(self.catalogSearch.stringValue), kind, @"",
+        [self.catalogProfile.selectedItem.representedObject[@"id"] intValue], [self.catalogModule.selectedItem.representedObject intValue], offset);
+    NSArray *entries = Items(page[@"Rows"]);
+    int total = [page[@"Total"] intValue], end = offset + (int)entries.count;
+    self.catalogPrevious.enabled = offset > 0;
+    self.catalogPrevious.tag = [page[@"Previous"] integerValue];
+    self.catalogNext.enabled = end < total;
+    self.catalogNext.tag = end;
+    self.catalogCount.stringValue = total ? [NSString stringWithFormat:@"%d–%d of %d", offset + 1, end, total] : @"No matches";
+    NSStackView *rows = Stack(NSUserInterfaceLayoutOrientationVertical, 5, @[]);
+    for (NSDictionary *entry in entries) {
+        NSStackView *labels = Stack(NSUserInterfaceLayoutOrientationVertical, 2, @[]);
+        NSTextField *title = Note(entry[@"Title"]);
+        title.textColor = NSColor.labelColor;
+        title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+        FullWidth(labels, title);
+        FullWidth(labels, Note(entry[@"Detail"]));
+        FullWidth(rows, Card(labels));
+    }
+    if (!entries.count) FullWidth(rows, Card(Note(@"Try a different section, profile, module or search term.")));
+    [self.host layoutSubtreeIfNeeded];
+    SetDocument(self.catalogScroll, rows);
+    [self.catalogScroll.documentView scrollPoint:NSZeroPoint];
+}
+
+- (void)showCatalogHighlights {
     NSStackView *rows = Stack(NSUserInterfaceLayoutOrientationVertical, 5, @[]);
     NSArray<NSString *> *priorities = @[@"USB baseline", @"Validate first", @"Comfort and diagnostics", @"Further investigation"];
     NSString *query = Trimmed(self.catalogSearch.stringValue);
@@ -2436,15 +2554,7 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
 
 - (NSView *)tundraModules {
     [self loadReferenceData];
-    if (!self.modulesByCategory) {
-        char *json = macstream_modules();
-        NSDictionary *catalog = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytesNoCopy:json length:strlen(json) freeWhenDone:YES]
-                                                                options:0 error:NULL];
-        NSMutableDictionary *modules = [NSMutableDictionary new];
-        for (NSDictionary *module in Items(catalog[@"modules"])) modules[module[@"category"]] = module;
-        self.modulesByCategory = modules;
-        self.moduleProfiles = Items(catalog[@"profiles"]);
-    }
+    [self loadModuleCatalog];
     self.moduleProfile = [NSPopUpButton new];
     self.moduleProfile.accessibilityLabel = @"Techstream vehicle profile";
     // The owner's truck answered with a forward radar and no hybrid module on 2026-12-04, which is the RADAR CRUISE profile.
@@ -2590,6 +2700,8 @@ static BOOL InProfile(id profiles, NSNumber *profile) {
         NSDictionary *signal = record ? self.signalsByKey[record] : nil;
         if (signal) [facts addObject:[@"Answered on this truck · " stringByAppendingString:String(signal[@"status"])]];
         NSString *title = [NSString stringWithFormat:@"%ld  %@", (long)position, String(field[@"label"])];
+        NSString *baseline = [self.moduleCategory isEqual:@449] ? String(Fields(self.state[@"LightingBaseline"])[@(index).stringValue]) : @"";
+        if (baseline.length) [facts insertObject:[@"Connection baseline: " stringByAppendingString:baseline] atIndex:0];
         NSString *value = values[@(index)];
         if (value.length) title = [NSString stringWithFormat:@"%@  —  %@", title, value];
         NSString *subtitle = facts.count ? [facts componentsJoinedByString:@" · "] : @"No data identifier in the catalog";
@@ -2647,7 +2759,10 @@ static BOOL ModuleReadable(NSDictionary *module) {
     if ([field[@"kind"] integerValue] != 1 || Items(field[@"states"]).count < 2) return nil;
     for (NSDictionary *row in Items(read[@"Rows"])) {
         if ([row[@"Field"] isEqual:index] && [row[@"Status"] isEqual:@"READ OK"]) {
-            return @{@"field": index, @"label": String(field[@"label"]), @"states": Items(field[@"states"]), @"value": String(row[@"Value"])};
+            for (NSArray *state in Items(field[@"states"])) {
+                if ([state.lastObject isEqual:row[@"Value"]])
+                    return @{@"field": index, @"label": String(field[@"label"]), @"states": Items(field[@"states"]), @"value": row[@"Value"]};
+            }
         }
     }
     return nil;
@@ -2664,18 +2779,25 @@ static BOOL ModuleReadable(NSDictionary *module) {
         choice.lastItem.representedObject = state.firstObject;
         if ([String(state.lastObject) isEqualToString:setting[@"value"]]) [choice selectItem:choice.lastItem];
     }
+    NSNumber *category = self.moduleCategory;
+    NSString *field = [setting[@"field"] stringValue];
+    NSString *current = setting[@"value"];
+    NSString *baseline = [category isEqual:@449] ? String(Fields(self.state[@"LightingBaseline"])[field]) : @"";
+    BOOL canRestore = baseline.length && ![baseline isEqualToString:current];
     NSAlert *alert = [NSAlert new];
     alert.messageText = [@"Change " stringByAppendingString:setting[@"label"]];
-    alert.informativeText = [NSString stringWithFormat:@"The truck reads %@. MacStream checks that the truck is stopped, reads the record, "
-                             "changes only this setting, writes the record and reads it back. Keep the ignition on.", setting[@"value"]];
+    NSString *original = baseline.length ? [NSString stringWithFormat:@" Baseline: %@ (lost on disconnect). Check the factory setting and verify lamp behavior by hand before and after each change.", baseline] : @"";
+    alert.informativeText = [NSString stringWithFormat:@"%@ reads %@.%@ Confirm only in Park with ignition on and engine off. MacStream checks speed, RPM and the current value, then writes one setting and reads it back.", self.modulesByCategory[category][@"name"], current, original];
     alert.accessoryView = choice;
-    [alert addButtonWithTitle:@"Change on Truck"];
     [alert addButtonWithTitle:@"Cancel"];
-    NSNumber *category = self.moduleCategory;
+    [alert addButtonWithTitle:@"Change on Truck"];
+    if (canRestore) [alert addButtonWithTitle:[@"Restore " stringByAppendingString:baseline]];
     [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
-        if (response != NSAlertFirstButtonReturn || [choice.titleOfSelectedItem isEqualToString:setting[@"value"]]) return;
-        macstream_action("customize-write", (char *)category.stringValue.UTF8String, (char *)[setting[@"field"] stringValue].UTF8String,
-                         "", (char *)[choice.selectedItem.representedObject stringValue].UTF8String);
+        BOOL restore = canRestore && response == NSAlertThirdButtonReturn;
+        if (!restore && (response != NSAlertSecondButtonReturn || [choice.titleOfSelectedItem isEqualToString:current])) return;
+        NSString *target = restore ? baseline : [choice.selectedItem.representedObject stringValue];
+        macstream_action(restore ? "customize-restore" : "customize-write", (char *)category.stringValue.UTF8String,
+                         (char *)field.UTF8String, (char *)current.UTF8String, (char *)target.UTF8String);
     }];
 }
 
@@ -2707,7 +2829,8 @@ static BOOL ModuleReadable(NSDictionary *module) {
     } else if (!connected) {
         hint = @"Connect a WiCAN Pro v6 with the truck awake to read these values, or use Try Demo.";
     } else if (thisModule) {
-        hint = [NSString stringWithFormat:@"Read %@ identifiers at %@.%@ %@%@", read[@"Total"], DisplayTime(String(read[@"Time"])), route, raw,
+        hint = [NSString stringWithFormat:@"%@ of %@ identifiers returned data at %@. Short fields: %@.%@ %@%@",
+                read[@"Replies"], read[@"Total"], DisplayTime(String(read[@"Time"])), read[@"Short"], route, raw,
                 demo ? @" Try Demo replays the values captured on this truck; other identifiers show UNAVAILABLE." : @""];
     } else {
         hint = [NSString stringWithFormat:@"Read sends service 0x22 for the %lu %@ in this list. Filter or pick a named list to read fewer. %@",
@@ -2716,8 +2839,8 @@ static BOOL ModuleReadable(NSDictionary *module) {
     self.moduleReadHint.stringValue = hint;
     NSDictionary *setting = [self changeableSetting];
     self.moduleChangeButton.hidden = ![self.moduleGroup.titleOfSelectedItem hasPrefix:@"Customize: "];
-    self.moduleChangeButton.enabled = setting && [self.state[@"WiCAN"] boolValue] && [self.state[@"Connected"] boolValue] && !busy;
-    NSString *key = thisModule ? [NSString stringWithFormat:@"%@|%@", read[@"Time"], read[@"Done"]] : @"";
+    self.moduleChangeButton.enabled = setting && [self.state[@"WiCAN"] boolValue] && [self.state[@"Connected"] boolValue] && !busy && ![Fields(self.state[@"ActiveTest"])[@"Running"] boolValue];
+    NSString *key = thisModule ? [NSString stringWithFormat:@"%@|%@|%@|%@|%d", self.moduleCategory, read[@"Time"], read[@"Done"], read[@"Note"], busy] : @"";
     if (![key isEqualToString:self.renderedModuleRead]) {
         self.renderedModuleRead = key;
         [self fillReadings];  // keeps the scroll position while values arrive
@@ -2839,7 +2962,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
                        "0–31 is Toyota's service-manual range; the A/C ECU refuses a level it doesn't accept."
         : @"Techstream range 0–31. Try Demo to adjust the simulated blower.";
     NSString *hint = busy ? @"Waiting for diagnostics…" : connected ? @"Ready to read."
-        : @"Connect a WiCAN Pro v6 to read the four door locks, power rear glass and manual headlight switch, or use Try Demo.";
+        : @"Connect a WiCAN Pro v6 for locks, rear glass and switch inputs, or use Try Demo.";
     NSString *openingsHint = busy || connected ? hint : demo ? @"Opening probes need a WiCAN session."
         : @"Connect a WiCAN Pro v6 to read the raw door, hood and tailgate contacts while you open and close each one.";
     NSArray *body = Items(self.state[@"Body"]), *openings = Items(self.state[@"Openings"]);

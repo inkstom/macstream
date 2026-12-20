@@ -1,6 +1,6 @@
 # 2023 Tundra diagnostics roadmap
 
-Use **Tundra → Catalog** in MacStream to search the [prioritized entries](cmd/macstream/tundra_catalog.json) by system, label, operation, or identifier. The [Home Assistant inventory](TUNDRA_HOME_ASSISTANT_ENTITIES.md) tracks entity types and vehicle validation.
+Use **Catalog** for the complete module field list. Select **Highlights** to search the [prioritized entries](cmd/macstream/tundra_catalog.json) by system, label, operation, or identifier. The [Home Assistant inventory](TUNDRA_HOME_ASSISTANT_ENTITIES.md) tracks entity types and vehicle validation.
 
 | Order | What to validate | Evidence and observable check |
 | --- | --- | --- |
@@ -11,6 +11,14 @@ Use **Tundra → Catalog** in MacStream to search the [prioritized entries](cmd/
 | Next | Tire pressure, HVAC, defogger and seat heating | Check per-wheel assignment and pressure units. In HVAC, distinguish the requested setting, sensor reading and physical output. The rear defogger has an input, output and measured-current group under one identifier. |
 | Next | Camera health, parking state, exterior lamps, belt and occupancy status | Check fitted options and distinguish a switch or request from confirmed output. Camera health data can feed Home Assistant while video recording follows the separate factory video path. |
 | Then | Side-window position, moonroof, sunshade, additional comfort settings | Door motor window-position labels appear in freeze-frame records. Find a live source before exposing position. Validate each new preference as an independent setting, including profile scope and a reversible baseline. |
+
+## Lighting and switch validation
+
+The December 4 dumps returned data for all seven new switch inputs, cabin lights on unlock (`0x221B`) and clearance lights on unlock (`0x2275`). Extended headlight duration (`0x2276`) returned NRC 31. Do not treat it as supported. The restore workflow was exercised with a simulated adapter, not on the truck.
+
+1. Park, set the parking brake and use an exclusive WiCAN connection. With ignition on, use **Data List**, **Read Main Body**. Record the baseline. Change one switch at a time (mirror fold, auto, right and left select, cargo light, cargo auto and illumination), read again, reset and reread. Distinguish a momentary switch from the output it controls.
+2. For a reversible check, use cabin lights on unlock only if the truck exposes that setting and the factory value agrees. Engine off, ignition on, adequate battery voltage, roof switch in DOOR. In **Modules**, select **Main Body**, **Customize: Illuminated Entry**, filter `0x221B`, read and select the row. Record the original separately before confirming **Change Setting**. The other two preferences are in **Customize: Light Control**. A rejected or ambiguous read is a stop condition.
+3. Compare readback and actual behavior, then reopen **Change Setting** and choose **Restore** with the original value. Restore is manual. Disconnecting clears the baseline, not the setting. If disconnected, check the saved original against a fresh read and use the OEM menu to restore it. Never retry an uncertain change blindly. Verify the restored value again after reconnecting.
 
 ## What the extractor can enumerate
 

@@ -534,7 +534,7 @@ func (c *Client) routeRequest(route Route, payload ...byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := isoTPPayload(reply.Raw, rx, route.Gateway)
+	data, err := isoTPPayload(reply.Raw, rx, route)
 	if err != nil {
 		return nil, err
 	}
@@ -544,12 +544,22 @@ func (c *Client) routeRequest(route Route, payload ...byte) ([]byte, error) {
 	if len(data) == 0 || data[0] != payload[0]+0x40 {
 		return nil, fmt.Errorf("unexpected reply from %s to service 0x%02X", route, payload[0])
 	}
+	switch payload[0] {
+	case 0x10:
+		if len(data) < 2 || data[1] != payload[1] {
+			return nil, fmt.Errorf("unconfirmed diagnostic session from %s", route)
+		}
+	case 0x2E:
+		if len(data) != 3 || !bytes.Equal(data[1:], payload[1:3]) {
+			return nil, fmt.Errorf("wrong setting acknowledgement from %s", route)
+		}
+	}
 	return data[1:], nil
 }
 
 // isoTPPayload reassembles the reply frames WiCAN prints with headers on.
 // shortcut: consecutive-frame sequence numbers are not checked; the length check catches a dropped frame.
-func isoTPPayload(raw, rx string, extended bool) ([]byte, error) {
+func isoTPPayload(raw, rx string, route Route) ([]byte, error) {
 	var payload []byte
 	total := -1
 	for _, line := range strings.FieldsFunc(raw, func(r rune) bool { return r == '\r' || r == '\n' }) {
@@ -561,7 +571,10 @@ func isoTPPayload(raw, rx string, extended bool) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid reply frame %q", line)
 		}
-		if extended {
+		if route.Gateway {
+			if len(frame) == 0 || frame[0] != route.Target {
+				continue
+			}
 			frame = frame[1:]
 		}
 		if len(frame) == 0 {

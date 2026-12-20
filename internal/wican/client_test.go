@@ -329,7 +329,7 @@ func TestISOTPPayload(t *testing.T) {
 		{"no data", "NO DATA", "708", false, "", diag.ErrNoReply},
 		{"other module ignored", "7E8 03 41 0D 00", "708", false, "", diag.ErrNoReply},
 	} {
-		got, err := isoTPPayload(test.raw, test.rx, test.extended)
+		got, err := isoTPPayload(test.raw, test.rx, Route{Gateway: test.extended, Target: 0x40})
 		if test.err != nil {
 			if !errors.Is(err, test.err) {
 				t.Errorf("%s: got error %v, want %v", test.name, err, test.err)

@@ -17,7 +17,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,7 +65,8 @@ type viewState struct {
 	SignalMap                               []evidenceReading
 	SignalMapTime, SignalMapPreviousTime    string
 	SignalMapChanges                        int
-	ModuleRead                              *moduleRead `json:",omitempty"`
+	ModuleRead                              *moduleRead    `json:",omitempty"`
+	LightingBaseline                        map[int]string `json:",omitempty"` // Main Body field index, this connection only
 	CustomizeReads                          map[string]string
 	MechanicalWindowClose                   *bool
 	DemoSettings                            map[string]int
@@ -260,6 +260,13 @@ func init() {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--compare-captures" {
+		if err := compareFiles(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 2 && (os.Args[1] == "--read-usb-driver-lock" || os.Args[1] == "--read-usb-door-locks") {
 		if err := readUSBDoorLocks(os.Args[1] == "--read-usb-driver-lock"); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -440,6 +447,7 @@ func runDiagnostics() {
 						{"Rear left door lock", "Locked"}, {"Rear right door lock", "Locked"},
 						{"Power rear glass", "Fully closed"}, {"Manual HEAD selected", "Not selected"},
 					}
+					state.Body = append(state.Body, bodySwitches(nil, signalMap)...)
 				} else {
 					session, state.Adapter, err = connect(a)
 				}
@@ -564,35 +572,39 @@ func runDiagnostics() {
 					publish(state)
 				})
 				state.ModuleRead = &read
+				state.rememberLighting()
 				state.Busy = false
-			case "customize-write": // driver: module category; path: field index; address: the chosen state's code
+			case "customize-write", "customize-restore": // category, field, displayed value, new code or original label
 				bus, _ := unwrap(session.Bus).(*wican.Client)
-				category, err1 := strconv.Atoi(a.driver)
-				index, err2 := strconv.Atoi(a.path)
-				code, err3 := strconv.ParseInt(a.address, 10, 64)
-				if !state.Connected || bus == nil || state.Busy || errors.Join(err1, err2, err3) != nil ||
-					state.ActiveTest != nil && state.ActiveTest.Running {
+				index, code, confirmed := state.confirmedSetting(a)
+				if bus == nil || !confirmed {
 					continue
 				}
+				read := state.ModuleRead
 				state.Busy = true
 				publish(state)
-				back, message, err := writeSetting(session, bus, category, index, code)
-				if read := state.ModuleRead; read != nil && read.Category == category {
-					updated := *read
-					updated.Rows = slices.Clone(read.Rows)
-					if back != nil {
-						did := loadModules()[category].Fields[index].DID
-						for i, row := range updated.Rows {
-							if f := loadModules()[category].Fields[row.Field]; f.DID == did {
-								updated.Rows[i].Value, updated.Rows[i].Status = decodeField(f, back), "READ OK"
-							}
+				back, message, err := writeSetting(session, bus, read.Category, index, code, a.port)
+				module := loadModules()[read.Category]
+				did := module.Fields[index].DID
+				if read.Category == 449 {
+					for key, option := range settings {
+						if fmt.Sprintf("0x%04X", option.DID) == did {
+							delete(state.CustomizeReads, key)
 						}
 					}
-					updated.Note = message
-					if err != nil {
-						updated.Note = "Not changed: " + err.Error()
+				}
+				for i, row := range read.Rows {
+					if f := module.Fields[row.Field]; f.DID == did {
+						if err != nil {
+							read.Rows[i].Value, read.Rows[i].Status = "", "UNCONFIRMED"
+						} else {
+							read.Rows[i].Value, read.Rows[i].Status = decodeField(f, back), "READ OK"
+						}
 					}
-					state.ModuleRead = &updated
+				}
+				read.Note = message
+				if err != nil {
+					read.Note = "Unconfirmed: " + err.Error() + ". Read again before retrying."
 				}
 				state.Busy = false
 			case "active-test-start": // address: the test's index in macstream_active_tests, then ":level" for a level test
@@ -684,7 +696,13 @@ func runDiagnostics() {
 					break
 				}
 				publish(state)
-				data, err := bus.ReadCustomizeRecord(option.DID)
+				var data []byte
+				var err error
+				if lightingValueCount(option.DID) > 0 {
+					data, err = readLighting(bus, option.DID)
+				} else {
+					data, err = bus.ReadCustomizeRecord(option.DID)
+				}
 				if err != nil {
 					state.CustomizeReads[option.Key] = "Read unavailable. " + err.Error()
 				} else {
@@ -822,6 +840,7 @@ func runDiagnostics() {
 				state.Evidence, state.EvidenceTime, state.EvidencePreviousTime, state.EvidenceChanges = nil, "", "", 0
 				state.SignalMap, state.SignalMapTime, state.SignalMapPreviousTime, state.SignalMapChanges = nil, "", "", 0
 				state.ModuleRead = nil
+				state.LightingBaseline = nil
 				clear(foundRoutes) // the next connection may be another truck
 				state.Voltage, state.Readiness, state.ReadinessError, state.ReadinessTime, state.ClearResults = "", nil, "", "", nil
 				state.BusCheck, state.BusCheckTime, state.BusCheckError = nil, "", ""
@@ -1007,6 +1026,33 @@ func readMainBody(bus *wican.Client) []bodyReading {
 	add("Power rear glass", "Fully closed", "Open", value, err)
 	value, err = bus.ManualHeadlightsSelected()
 	add("Manual HEAD selected", "Selected", "Not selected", value, err)
+	return append(readings, bodySwitches(bus, nil)...)
+}
+
+// These switch inputs answered on the truck. Their labels still need a physical check.
+func bodySwitches(bus *wican.Client, samples []signalEntry) []bodyReading {
+	var readings []bodyReading
+	for _, sw := range []struct {
+		id   uint16
+		name string
+	}{
+		{0x104E, "Mirror fold"}, {0x104F, "Mirror auto"},
+		{0x1050, "Right mirror select"}, {0x1051, "Left mirror select"},
+		{0x105B, "Cargo light"}, {0x11E6, "Cargo light AT"}, {0x11E8, "Illumination"},
+	} {
+		var data []byte
+		var err error
+		if bus == nil {
+			data, err = demoSample(samples, "Main Body", fmt.Sprintf("0x%04X", sw.id))
+		} else {
+			data, err = bus.ReadDataID(wican.MainBodyECU, sw.id)
+		}
+		reading := "Unavailable"
+		if err == nil && len(data) == 1 && data[0] <= 1 {
+			reading = [2]string{"OFF", "ON"}[data[0]]
+		}
+		readings = append(readings, bodyReading{sw.name + " switch", reading})
+	}
 	return readings
 }
 
