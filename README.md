@@ -97,3 +97,7 @@ Each input needs `addr`, `ddb` and `reads` keyed by four hex digits. A read has 
 - The Windows installer and extracted application were inspected statically. Hopper timed out on the main executable, so the findings for that file use its PE imports and embedded symbols. The Mac build passed the demo walkthrough and ABI tests. Both upstream macOS drivers compiled and passed their hardware-free tests. The WiCAN Pro path has been verified over USB on the 2023 Tundra. The two native J2534 drivers have not yet been tested with a physical adapter.
 
 The Tundra project plan, the decoded-signal dictionary and the raw CAN captures live in the separate tundra repository (private).
+
+## License
+
+MacStream's code and docs are under the [MIT License](LICENSE). That doesn't cover the Toyota catalog data extracted into `Techstream-18.00.008-map/`, and Toyota's Techstream software isn't included or licensed here.
