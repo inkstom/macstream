@@ -3649,7 +3649,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
         [icons addObject:icon];
         [steps addObject:text];
     }
-    FullWidth(guide, Note(@"MacStream sends anonymous usage statistics, never VINs or readings. Turn them off in MacStream > Settings."));
+    FullWidth(guide, Note(@"MacStream sends anonymous usage statistics, never VINs or readings, to n8ce, LLC, the author's company. Turn them off in MacStream > Settings."));
     self.assistantIcons = icons;
     self.assistantSteps = steps;
     self.assistant = Card(guide);
