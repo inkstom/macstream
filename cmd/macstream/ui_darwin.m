@@ -3447,7 +3447,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
             [NSButton buttonWithTitle:@"Show Log in Finder" target:self action:@selector(showLog:)]]);
         NSButton *usage = [NSButton checkboxWithTitle:@"Send anonymous usage statistics" target:self action:@selector(usageChanged:)];
         usage.state = [settings boolForKey:@"UsageStatistics"] ? NSControlStateValueOn : NSControlStateValueOff;
-        NSTextField *usageNote = Note(@"Pages you open, actions you run, the adapter type, profile and app and macOS versions. Never VINs, readings or saved data.");
+        NSTextField *usageNote = Note(@"Sent to telemetry.n8ce.com, run by n8ce, LLC, the company of MacStream's author, Thomas Inks. Pages you open, actions you run, the adapter type, profile and app and macOS versions. Never VINs, readings or saved data.");
         [usageNote.widthAnchor constraintEqualToConstant:330].active = YES;
         NSTextField *(^name)(NSString *) = ^NSTextField *(NSString *text) { return Label(text, 13, NSFontWeightRegular, NSColor.labelColor); };
         NSGridView *grid = [NSGridView gridViewWithViews:@[
