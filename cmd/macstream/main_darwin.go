@@ -239,10 +239,25 @@ func macstream_about() *C.char {
 	return C.CString(aboutText())
 }
 
+// macstream_crash_report_url returns a prefilled GitHub issue link for the previous run's crash, or "".
+//
+//export macstream_crash_report_url
+func macstream_crash_report_url() *C.char {
+	return C.CString(crashReportURL(lastCrash))
+}
+
 //export macstream_action
 func macstream_action(name, driver, path, port, address *C.char) {
 	connection := connectionID.Load()
 	kind := C.GoString(name)
+	trackAction(kind, C.GoString(driver))
+	switch kind {
+	case "page":
+		return
+	case "usage-stats":
+		setUsageStats(C.GoString(address) == "on")
+		return
+	}
 	if kind == "vehicle-profile" && !profileReady.Load() {
 		return
 	}
@@ -299,6 +314,7 @@ func main() {
 		}
 		return
 	}
+	lastCrash = recordCrashes()
 	go runDiagnostics()
 	C.app_run()
 }

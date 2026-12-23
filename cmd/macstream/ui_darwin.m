@@ -721,6 +721,22 @@ static Dashboard *dashboard;
     [self showPage:[self rowForTitle:[NSUserDefaults.standardUserDefaults stringForKey:@"LastPage"] ?: @"Home"]];
     [self.window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];
+    [self offerCrashReport];
+}
+
+- (void)offerCrashReport {
+    char *link = macstream_crash_report_url();
+    NSString *report = [NSString stringWithUTF8String:link];
+    free(link);
+    if (!report.length) return;
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"MacStream quit unexpectedly last time";
+    alert.informativeText = @"Report it on GitHub to help fix it. The issue opens in your browser with the error filled in and any VIN removed, so you can read and edit it before submitting.";
+    [alert addButtonWithTitle:@"Report on GitHub…"];
+    [alert addButtonWithTitle:@"Not Now"];
+    [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response == NSAlertFirstButtonReturn) [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:report]];
+    }];
 }
 
 - (NSArray<NSToolbarItemIdentifier> *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar {
@@ -939,6 +955,7 @@ static Dashboard *dashboard;
     self.tundraSection = [page[@"section"] integerValue];
     self.window.subtitle = self.tab == 3 ? [@"2023 Tundra · " stringByAppendingString:page[@"title"]] : page[@"title"];
     [NSUserDefaults.standardUserDefaults setObject:page[@"title"] forKey:@"LastPage"];
+    macstream_action("page", (char *)[page[@"title"] UTF8String], "", "", "");
     if (self.sidebar.selectedRow != row) [self.sidebar selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
     self.searchItem.searchField.stringValue = @"";
     [self render];
@@ -3386,6 +3403,8 @@ static BOOL ModuleReadable(NSDictionary *module) {
 
 - (void)applyAppSettings {
     NSUserDefaults *settings = NSUserDefaults.standardUserDefaults;
+    [settings registerDefaults:@{@"UsageStatistics": @YES}];
+    macstream_action("usage-stats", "", "", "", [settings boolForKey:@"UsageStatistics"] ? "on" : "off");
     NSInteger interval = [settings integerForKey:@"LiveInterval"] ?: 1000;
     macstream_action("live-interval", "", "", "", (char *)@(interval).stringValue.UTF8String);
     macstream_action("logging", "", "", "", [settings boolForKey:@"DiagnosticLogging"] ? "on" : "off");
@@ -3426,6 +3445,10 @@ static BOOL ModuleReadable(NSDictionary *module) {
         [self.logNote.widthAnchor constraintEqualToConstant:330].active = YES;
         NSStackView *log = Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[logging, self.logNote,
             [NSButton buttonWithTitle:@"Show Log in Finder" target:self action:@selector(showLog:)]]);
+        NSButton *usage = [NSButton checkboxWithTitle:@"Send anonymous usage statistics" target:self action:@selector(usageChanged:)];
+        usage.state = [settings boolForKey:@"UsageStatistics"] ? NSControlStateValueOn : NSControlStateValueOff;
+        NSTextField *usageNote = Note(@"Pages you open, actions you run, the adapter type, profile and app and macOS versions. Never VINs, readings or saved data.");
+        [usageNote.widthAnchor constraintEqualToConstant:330].active = YES;
         NSTextField *(^name)(NSString *) = ^NSTextField *(NSString *text) { return Label(text, 13, NSFontWeightRegular, NSColor.labelColor); };
         NSGridView *grid = [NSGridView gridViewWithViews:@[
             @[name(@"Default adapter:"), self.settingsAdapter],
@@ -3433,6 +3456,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
             @[name(@"Temperature:"), choice(@"TemperatureUnit", @[@"°C", @"°F"])],
             @[name(@"Live Data refresh:"), interval],
             @[name(@"Diagnostic logging:"), log],
+            @[name(@"Usage statistics:"), Stack(NSUserInterfaceLayoutOrientationVertical, 6, @[usage, usageNote])],
         ]];
         grid.rowSpacing = 14;
         grid.columnSpacing = 10;
@@ -3476,6 +3500,11 @@ static BOOL ModuleReadable(NSDictionary *module) {
 
 - (void)loggingChanged:(NSButton *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn forKey:@"DiagnosticLogging"];
+    [self applyAppSettings];
+}
+
+- (void)usageChanged:(NSButton *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.state == NSControlStateValueOn forKey:@"UsageStatistics"];
     [self applyAppSettings];
 }
 
@@ -3620,6 +3649,7 @@ static BOOL ModuleReadable(NSDictionary *module) {
         [icons addObject:icon];
         [steps addObject:text];
     }
+    FullWidth(guide, Note(@"MacStream sends anonymous usage statistics, never VINs or readings. Turn them off in MacStream > Settings."));
     self.assistantIcons = icons;
     self.assistantSteps = steps;
     self.assistant = Card(guide);
