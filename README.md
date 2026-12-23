@@ -100,4 +100,4 @@ The Tundra project plan, the decoded-signal dictionary and the raw CAN captures 
 
 ## License
 
-MacStream's code and docs are under the [MIT License](LICENSE). That doesn't cover the Toyota catalog data extracted into `Techstream-18.00.008-map/`, and Toyota's Techstream software isn't included or licensed here.
+MacStream's code and docs are under the [Apache License 2.0](LICENSE). That doesn't cover the Toyota catalog data extracted into `Techstream-18.00.008-map/`, and Toyota's Techstream software isn't included or licensed here.
