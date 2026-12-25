@@ -119,13 +119,17 @@ template:
       - trigger: time
         at: "03:05:00"
     sensor:
-      - name: Tundra daily odometer
-        unique_id: tundra_daily_odometer
+      - name: Tundra daily observed odometer
+        unique_id: tundra_daily_observed_odometer
         unit_of_measurement: mi
-        availability: "{{ is_number(states('sensor.tundra_odometer')) }}"
+        availability: >
+          {% set recorded = as_datetime(state_attr('sensor.tundra_odometer', 'recorded_at'), none) %}
+          {{ is_number(states('sensor.tundra_odometer')) and recorded is not none
+             and today_at('03:05') - timedelta(days=1) < as_local(recorded) <= now() }}
         state: "{{ states('sensor.tundra_odometer') }}"
         attributes:
           sampled_on: "{{ now().date().isoformat() }}"
+          recorded_at: "{{ state_attr('sensor.tundra_odometer', 'recorded_at') }}"
   - sensor:
       - name: Tundra status
         unique_id: tundra_status
@@ -230,7 +234,7 @@ sensor:
   - platform: statistics
     name: Tundra odometer rate
     unique_id: tundra_odometer_rate
-    entity_id: sensor.tundra_daily_odometer
+    entity_id: sensor.tundra_daily_observed_odometer
     state_characteristic: change_second
     precision: 8
     max_age:
