@@ -35,8 +35,7 @@ def unique(rows):
     return values[0] if len(values) == 1 else None
 
 
-def annotate(db, event):
-    selector = event.get("profile")
+def resolve_profile(db, selector):
     if not selector or selector["selector_index"] != 0 or selector["model_id"] in (0, 65535):
         raise ValueError("No completed vehicle selection")
     model_id = selector["model_id"]
@@ -53,6 +52,37 @@ def annotate(db, event):
         if region == "NA" and route[1] != "-":
             selector["year"] = route[1]
 
+
+def definitions(db, model_id, category):
+    """Profile definitions are independent of saved observations and vehicle fitment."""
+    profile = {"selector_index": 0, "model_id": model_id}
+    resolve_profile(db, profile)
+    region = profile["region"]
+    modules = []
+    for entry in db.execute(
+            """SELECT DISTINCT category_key, module, ecu_file FROM catalog_menu_entry
+               WHERE region=? AND profile=? AND (? IS NULL OR category_key=?)
+               ORDER BY category_key, module, ecu_file""",
+            (region, model_id, category, category)):
+        row = dict(entry)
+        params = region, entry["ecu_file"]
+        row["operation_factors"] = [dict(f) for f in db.execute(
+            """SELECT section, source_row, factor_key, name_key, label, display_id
+               FROM operation_factor WHERE region=? AND ecu_file=? COLLATE NOCASE
+               ORDER BY section, source_row""", params)]
+        row["communication_candidates"] = [dict(c) for c in db.execute(
+            """SELECT section, source_row, code_text, name, match_rule
+               FROM communication_code_candidate WHERE region=? AND ecu_file=? COLLATE NOCASE
+               ORDER BY section, source_row""", params)]
+        modules.append(row)
+    return {"profile": profile, "module_definitions": modules}
+
+
+def annotate(db, event):
+    selector = event.get("profile")
+    resolve_profile(db, selector)
+    model_id, region = selector["model_id"], selector["region"]
+
     def lookup_modules(ecu):
         rows = db.execute(
             """SELECT DISTINCT module, ecu_file FROM catalog_menu_entry
@@ -64,6 +94,9 @@ def annotate(db, event):
         for row in report["extended_results"] or []:
             row["module_candidates"] = (lookup_modules(row["category_key"])
                                         if row["directory_index"] is not None else [])
+
+    for report in event.get("operation_history") or []:
+        report["module_candidates"] = lookup_modules(report["ecu"])
 
     for capture in event["captures"]:
         for system in capture["systems"]:
@@ -127,11 +160,18 @@ def annotate(db, event):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("catalog", type=Path, help="Local catalog.sqlite or map ZIP")
+    parser.add_argument("--definitions", type=int, metavar="PROFILE",
+                        help="List operation factors and communication code definitions for a profile")
+    parser.add_argument("--category", type=int, help="Limit definitions to one ECU category")
     args = parser.parse_args()
+    if args.category is not None and args.definitions is None:
+        parser.error("--category requires --definitions")
     try:
-        event = json.load(sys.stdin)
+        event = json.load(sys.stdin) if args.definitions is None else None
         with database(args.catalog) as db:
-            json.dump(annotate(db, event), sys.stdout, ensure_ascii=False)
+            result = (annotate(db, event) if args.definitions is None
+                      else definitions(db, args.definitions, args.category))
+            json.dump(result, sys.stdout, ensure_ascii=False)
             print()
-    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
-        parser.exit(1, f"Could not annotate recording: {error}\n")
+    except (OSError, ValueError, KeyError, OverflowError, sqlite3.Error) as error:
+        parser.exit(1, f"Could not read recording or catalog: {error}\n")

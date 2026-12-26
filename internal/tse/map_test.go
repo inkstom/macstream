@@ -40,6 +40,8 @@ func TestLocalMap(t *testing.T) {
 		}
 		return b
 	}
+	t.Run("Definitions", func(t *testing.T) { checkDefinitions(t, path) })
+	t.Run("SavedHistory", func(t *testing.T) { checkHistoryMap(t, read) })
 	t.Run("TimeStamp", func(t *testing.T) { checkTimeStampMap(t, read) })
 	t.Run("Display", func(t *testing.T) { checkDisplayMap(t, read) })
 	t.Run("Snapshot", func(t *testing.T) { checkSnapshotMap(t, read) })
@@ -58,6 +60,12 @@ func TestLocalMap(t *testing.T) {
 				t.Logf("%s: %v", f.Name, err)
 				continue
 			}
+			if event.HasContent() {
+				counts["viewable"]++
+			}
+			counts["CAN reports"] += len(event.CAN)
+			counts["operation reports"] += len(event.Operations)
+			counts["time stamps"] += len(event.TimeStamps)
 			if len(event.Health) > 0 {
 				counts["health events"]++
 				counts["reports"] += len(event.Health)
@@ -71,7 +79,12 @@ func TestLocalMap(t *testing.T) {
 				counts[c.Kind]++
 			}
 		}
-		want := map[string]int{"health events": 15, "reports": 16, "decoded": 53, "no recordings": 30, "rejected": 1, "DataList": 97, "DrvRec": 6, "DualData": 20, "ATest": 13, "ATestD": 3}
+		want := map[string]int{
+			"viewable": 72, "health events": 15, "reports": 16, "time stamps": 2,
+			"CAN reports": 4, "operation reports": 3,
+			"decoded": 53, "no recordings": 30, "rejected": 1,
+			"DataList": 97, "DrvRec": 6, "DualData": 20, "ATest": 13, "ATestD": 3,
+		}
 		if !reflect.DeepEqual(counts, want) {
 			t.Fatalf("recording inventory changed: %v, want %v", counts, want)
 		}

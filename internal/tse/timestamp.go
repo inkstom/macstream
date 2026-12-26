@@ -110,6 +110,13 @@ func (c *cursor) stampGroup() (g [12]StampDetail) {
 	return g
 }
 
+func (c *cursor) stampTriple() (sections [3]StampSection) {
+	pair := c.stampPair()
+	copy(sections[:], pair[:])
+	sections[2] = StampSection{[]uint32{c.long()}, c.stampDetail()}
+	return sections
+}
+
 func (c *cursor) stampCode() StampCode {
 	d := StampCode{Word: c.word(), Code: c.text(), Number: c.long(), Name: c.text()}
 	d.Values = [2]uint32{c.long(), uint32(c.take(1)[0])}
@@ -122,9 +129,7 @@ func (c *cursor) stampCode() StampCode {
 	d.Text, d.Byte = c.text(), c.take(1)[0]
 	for range c.word() {
 		x := StampEntry{Number: c.long(), Text: c.text()}
-		pair := c.stampPair()
-		copy(x.Sections[:], pair[:])
-		x.Sections[2] = StampSection{[]uint32{c.long()}, c.stampDetail()}
+		x.Sections = c.stampTriple()
 		x.Final = c.long()
 		x.Details = c.stampGroup()
 		d.Entries = append(d.Entries, x)

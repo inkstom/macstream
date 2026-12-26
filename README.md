@@ -91,7 +91,9 @@ Each input needs `addr`, `ddb` and `reads` keyed by four hex digits. A read has 
 
 ## Reverse-engineering findings
 
-Use **Saved Data → Open .tse…** to review Health Checks and Time Stamp reports or play back saved Data List, Drive Recorder and historical Active Test recordings. Select a signal to graph it, click the graph to seek, or select numeric rows from one ECU and choose **Export Snapshot…**. The [offline recording guide](research/techstream-workflows.md) covers supported values, report details, command-line export and the evidence for each area of the app.
+Use **Saved Data → Open .tse…** to review Health Checks, Time Stamp reports, CAN Bus Checks, communication faults and Operation History. The report filter narrows a saved scan to a bus group, reporting system or operation group.
+
+You can also play back Data List, Drive Recorder and historical Active Test recordings. Select a signal to graph it, click the graph to seek, or select numeric rows from one ECU and choose **Export Snapshot…**. The [offline recording guide](research/techstream-workflows.md) covers supported values, report details, command-line export and the evidence for each area of the app.
 
 [Audit of 14 unresolved Techstream operation callers](research/techstream-callers.md)
 

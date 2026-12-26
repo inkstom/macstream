@@ -54,6 +54,28 @@ Choose **Time Stamp** in the recording menu. Each report shows its own saved clo
 
 The reader checks the presence bit in the second flag byte, the boundaries from TimeStamp to ROBCommon and the 0xFFFFFF12 section header with revision 0x1027. The JSON field `time_stamps` preserves the eight report time words, paired details, groups of twelve, nested standard entries and the fault fields supported by the Health Check reader. The viewer shares the Health Check display limits. Trailer bytes and some conversion metadata are skipped. Clock source, elapsed time, key cycle, distance, area filters and other revisions still need verification.
 
+### CAN Bus Check and communication faults
+
+Each saved CAN scan has two views in the recording menu. **CAN Bus Check** keeps the stored groups and member rows together. Use the second menu to isolate one group. An ECU that appears under two groups stays in both. The raw fields do not establish whether a system was expected, disappeared or never responded. MacStream does not infer a connection color or a lost-communication duration from these fields.
+
+**Communication Malfunction** shows the system that reported each DTC. The system named in the description may be the one it lost contact with. Playback takes the fourth group list as saved, preserves duplicates and appends the saved suffix only when the flag equals 1. The JSON field `can_bus` includes both the stored and displayed descriptions. The menu filters by reporting system.
+
+The CanBus section ends at DualData and uses mask 0x20 in flag byte three. Static inspection of GTSFileController at 0x10089640 and 0x1005C900 confirmed the four, four and two byte header transfers, calls into the list routines at 0x100896E0 and 0x1005C9A0 and the writer's 0x1005 revision. The map and fixtures supply the 0xFFFFFF16 tag and collection layouts.
+
+### Operation History
+
+Select the ECU and visit in the recording menu. The second menu filters standard and extended groups by position. The report clock describes the saved visit. The time of an individual operation, CPU resets, key cycles and a reliable link between an entry and its catalog factor still need a real scan with matching screen evidence. The viewer keeps file order and shows the saved labels. The JSON field `operation_history` also includes the directory index, report index within the ECU, raw numbers and nested details. The 80-byte trailer is skipped.
+
+OpeHis runs to ROB for each directory entry and uses the low bit of flag byte two. In GTSFileController, 0x100A4500 initializes the 0xFFFFFF13 tag and 0x1004 revision and calls 0x100A45E0. The writer at 0x100723B0 sets the same revision. Both report menus show up to 1,000 individual filters. The unfiltered view keeps the usual report limits.
+
+To browse definitions for a specific vehicle profile without opening a recording, run the following from the repository root. This example selects Main Body on the North American 2023 Tundra HEV. Omit `--category 449` to list all modules in that profile.
+
+```sh
+python3 script/techstream-recordings.py "/path/to/Techstream-18.00.008-map.zip" --definitions 12481 --category 449
+```
+
+Each module lists operation factors and communication code candidates from its own catalog file. These definitions do not establish vehicle fitment, an operation occurrence or a fault. Empty display IDs remain empty.
+
 ### Command-line export
 
 Run from the repository root with Go 1.23 or newer. Keep output private. Recordings can contain personal labels and marker notes.
@@ -88,7 +110,9 @@ The optional test checks the local 84-event corpus. No vendor data is bundled. I
 | `stored-event-files.md`, `drive-recorder.md` | Directory revisions 0x102A–0x102C. The corpus yielded 97 Data List and six Drive Recorder captures. | Counts alone do not verify every sample. |
 | `dual-data-list.md`, `tundra-dual-import-expected.json` | 20 dual captures. Compared every expected field on the Tundra HEV example, including two captures, four system positions, 12 definitions and 36 samples. | The selector, category, item and group index refer to this catalog version. |
 | `saved-active-test-recordings.md`, `active-test-dual-recordings.md` | 13 single and three dual captures. Checked historical ownership, selection adjustment, 18 signal definitions and 54 raw values and times on the dual example. | Details inside grouped test parameters are skipped. There is no path here to issue commands. |
-| Other events | 53 events had supported recordings, 30 had none. One directory-only fixture, `synthetic-two-ecu.tse`, has placeholder buffers and is rejected. | A file without a supported recording can still contain other useful records. |
+| `saved-can-bus.md`, `communication-malfunction.md` | Four scans in two files. Checked repeated membership and both display forms of U010187. | No live CAN status or timing inference. |
+| `operation-history.md`, `synthetic-operation-history.tse` | Three reports on two ECUs, with twelve nested entries. Checked the Tundra HEV profile's 28 Main Body, 15 Smart Key and 10 Telematics factor definitions separately. | Occurrence-to-factor matching remains open. |
+| Event coverage | 72 of 84 synthetic files have at least one supported recording or report. 53 of those include signal recordings. | Eleven have no supported content yet. The directory example `synthetic-two-ecu.tse` has placeholder buffers and is rejected. These counts measure file coverage only. |
 | `saved-health-checks.md`, `check_health_profile_import.py` | 16 reports in 15 events. Compared the two visits, Tundra ECU order, duplicate codes, two freeze-frame samples, both permanent descriptor widths and saved calibration results. | Synthetic data only. Catalog names require the optional database lookup. |
 
 The parser limits input to 64 MiB, 4,096 systems, 65,536 definitions and one million sample slots. It preserves packet order and calculates elapsed milliseconds per system with unsigned 32-bit rollover. A position in a capture and a definition ordinal distinguish duplicate names and IDs. First matching help entries win, even for sentinel IDs. The optional lookup keeps conflicting field candidates.

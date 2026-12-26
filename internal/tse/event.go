@@ -14,15 +14,19 @@ import (
 const MaxSize = 64 << 20
 
 type Event struct {
-	TimeStamps []TimeStamp    `json:"time_stamps,omitempty"`
-	Health     []HealthReport `json:"health_checks"`
-	Owners     []uint32       `json:"directory_ecus,omitempty"`
-	Revision   uint16         `json:"revision"`
-	Selector   *Selector      `json:"profile,omitempty"`
-	Captures   []Capture      `json:"captures"`
+	CAN        []CANReport        `json:"can_bus,omitempty"`
+	Operations []OperationHistory `json:"operation_history,omitempty"`
+	TimeStamps []TimeStamp        `json:"time_stamps,omitempty"`
+	Health     []HealthReport     `json:"health_checks"`
+	Owners     []uint32           `json:"directory_ecus,omitempty"`
+	Revision   uint16             `json:"revision"`
+	Selector   *Selector          `json:"profile,omitempty"`
+	Captures   []Capture          `json:"captures"`
 }
 
-func (e *Event) HasContent() bool { return len(e.Captures)+len(e.Health)+len(e.TimeStamps) > 0 }
+func (e *Event) HasContent() bool {
+	return len(e.Captures)+len(e.Health)+len(e.TimeStamps)+len(e.CAN)+len(e.Operations) > 0
+}
 
 type Selector struct {
 	Index   uint16 `json:"selector_index"`
@@ -190,6 +194,13 @@ func Parse(data []byte) (event *Event, err error) {
 		stamps.done()
 	}
 	budget := limits{samples: 1000000, signals: 65536, systems: 4096}
+	context = "CanBus"
+	bus := section(shared["CanBus"], shared["DualData"])
+	if flags[2]&0x20 != 0 {
+		event.CAN = canReports(bus)
+	} else {
+		bus.done()
+	}
 	context = "DualData"
 	d := section(shared["DualData"], shared["DDRData"])
 	if flags[2]&4 != 0 {
@@ -207,6 +218,7 @@ func Parse(data []byte) (event *Event, err error) {
 		version   uint16
 		id        uint32
 	}{
+		{"OpeHis", "ROB", 1, 1, 0x1004, 0xffffff13},
 		{"DataList", "DTCMon", 0, 0x10, 0x1021, 0xffffff05},
 		{"DrvRec", "SysChk", 0, 8, 0x1021, 0xffffff08},
 		{"ATest", "ATestD", 0, 2, 0x1021, 0xffffff07},
@@ -226,6 +238,10 @@ func Parse(data []byte) (event *Event, err error) {
 				}
 				r.header(kind.id, kind.version)
 				for i := range int(r.word()) {
+					if kind.name == "OpeHis" {
+						event.Operations = append(event.Operations, r.operationHistory(m.id, j, i))
+						continue
+					}
 					var capture Capture
 					if kind.name == "ATestD" {
 						capture = r.dual(i, &budget)

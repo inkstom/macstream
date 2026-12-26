@@ -93,6 +93,7 @@ static NSDictionary *RecordingPage(char *json) {
 @property NSTimer *timer;
 @property NSInteger delay;
 @property BOOL report;
+@property (copy) NSString *reportLayout;
 @property RecordingPlot *plot;
 @property BOOL updating;
 @end
@@ -195,8 +196,9 @@ static NSDictionary *RecordingPage(char *json) {
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return self.rows.count; }
 
-- (void)configureTable:(BOOL)report {
-    if (self.table.numberOfColumns && self.report == report) return;
+- (void)configureTable:(BOOL)report layout:(NSString *)layout {
+    if (self.table.numberOfColumns && self.report == report && [self.reportLayout isEqual:layout]) return;
+    self.reportLayout = layout;
     self.rows = @[];
     [self.table reloadData];
     for (NSTableColumn *column in self.table.tableColumns.copy) [self.table removeTableColumn:column];
@@ -212,6 +214,17 @@ static NSDictionary *RecordingPage(char *json) {
         @[@[@"ECU", @"ECU", @65], @[@"Item", @"Item", @50],
           @[@"Label", @"Recorded signal", @154], @[@"Display", @"Display", @90], @[@"Unit", @"Unit", @48],
           @[@"Packet", @"Packet", @54], @[@"Tick", @"Tick (ms)", @80], @[@"Raw", @"Raw", @72], @[@"Source", @"Bytes", @66]];
+    if ([layout isEqual:@"communication"]) {
+        specs = @[@[@"Source", @"Reporting system", @190], @[@"Code", @"DTC", @94],
+                  @[@"Label", @"Description", @430]];
+    } else if ([layout isEqual:@"bus"]) {
+        specs = @[@[@"Source", @"List", @98], @[@"Label", @"Saved label", @238],
+                  @[@"Detail", @"Detail", @208], @[@"Value", @"Raw numbers", @146]];
+    } else if ([layout isEqual:@"operation"]) {
+        specs = @[@[@"Source", @"Source", @94], @[@"Label", @"Saved label", @158],
+                  @[@"Detail", @"Detail", @158], @[@"Code", @"Note", @138],
+                  @[@"Value", @"Raw numbers", @134]];
+    }
     for (NSArray *spec in specs) {
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:spec[0]];
         column.title = spec[1];
@@ -297,7 +310,7 @@ static NSDictionary *RecordingPage(char *json) {
     NSInteger count = [page[@"Count"] integerValue], selected = [page[@"Index"] integerValue];
     self.updating = YES;
     NSIndexSet *previous = self.table.selectedRowIndexes;
-    [self configureTable:page[@"Summary"] != nil];
+    [self configureTable:page[@"Summary"] != nil layout:page[@"Layout"] ?: @""];
     id rows = self.report ? page[@"Report"] : page[@"Rows"];
     self.rows = [rows isKindOfClass:NSArray.class] ? rows : @[];
     [self.table reloadData];
@@ -313,9 +326,21 @@ static NSDictionary *RecordingPage(char *json) {
     if (index < 0) [self updateTrace];
     self.plot.needsDisplay = YES;
     if (self.report) {
+        if (index < 0) {
+            NSArray *filters = page[@"Filters"];
+            [self.flags removeAllItems];
+            self.flags.accessibilityLabel = @"Report filter";
+            self.flags.hidden = filters.count == 0;
+            self.flags.enabled = filters.count > 1;
+            if (filters.count) {
+                [self.flags addItemsWithTitles:filters];
+                [self.flags selectItemAtIndex:0];
+            }
+        }
         self.position.stringValue = page[@"Summary"];
         return;
     }
+    self.flags.accessibilityLabel = @"Recording flags";
     self.slider.maxValue = MAX(1, count - 1);
     self.slider.integerValue = selected;
     self.delay = [page[@"DelayMS"] integerValue];
@@ -342,9 +367,10 @@ static NSDictionary *RecordingPage(char *json) {
 }
 
 - (void)selectFlag:(id)sender {
-    if (self.flags.indexOfSelectedItem < 1) return;
+    if (!self.report && self.flags.indexOfSelectedItem < 1) return;
     [self pause];
     [self displayIndex:0 flag:self.flags.indexOfSelectedItem - 1];
+    if (self.report) [self.table scrollPoint:NSZeroPoint];
 }
 
 - (void)step:(id)sender {
@@ -378,7 +404,7 @@ static NSDictionary *RecordingPage(char *json) {
 void OpenRecording(NSWindow *parent, NSButton *button) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"tse"]];
-    panel.message = @"Review a Techstream recording, Health Check or Time Stamp offline.";
+    panel.message = @"Review a saved Techstream recording or diagnostic report offline.";
     [panel beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK) return;
         NSURL *url = panel.URL;
