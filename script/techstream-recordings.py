@@ -53,14 +53,22 @@ def annotate(db, event):
         if region == "NA" and route[1] != "-":
             selector["year"] = route[1]
 
+    def lookup_modules(ecu):
+        rows = db.execute(
+            """SELECT DISTINCT module, ecu_file FROM catalog_menu_entry
+               WHERE region=? AND profile=? AND category_key=? ORDER BY module, ecu_file""",
+            (region, model_id, ecu))
+        return [dict(row) for row in rows]
+
+    for report in event.get("health_checks") or []:
+        for row in report["extended_results"] or []:
+            row["module_candidates"] = (lookup_modules(row["category_key"])
+                                        if row["directory_index"] is not None else [])
+
     for capture in event["captures"]:
         for system in capture["systems"]:
             ecu = system["ecu_id"]
-            modules = db.execute(
-                """SELECT DISTINCT module, ecu_file FROM catalog_menu_entry
-                   WHERE region=? AND profile=? AND category_key=? ORDER BY module, ecu_file""",
-                (region, model_id, ecu))
-            system["module_candidates"] = [dict(row) for row in modules]
+            system["module_candidates"] = lookup_modules(ecu)
             module = unique(system["module_candidates"])
             if not module or not module["ecu_file"]:
                 continue

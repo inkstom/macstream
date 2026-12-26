@@ -20,13 +20,14 @@ static NSDictionary *RecordingPage(char *json) {
 @property NSArray<NSDictionary *> *rows;
 @property NSTimer *timer;
 @property NSInteger delay;
+@property BOOL report;
 @end
 
 @implementation RecordingSheet
 - (void)show:(NSArray<NSString *> *)titles file:(NSString *)file parent:(NSWindow *)parent {
     self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 454)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-    NSTextField *title = [NSTextField labelWithString:[@"Offline playback   ·   " stringByAppendingString:file]];
+    NSTextField *title = [NSTextField labelWithString:[@"Offline review   ·   " stringByAppendingString:file]];
     title.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
     title.lineBreakMode = NSLineBreakByTruncatingMiddle;
 
@@ -53,15 +54,6 @@ static NSDictionary *RecordingPage(char *json) {
     self.table.usesAlternatingRowBackgroundColors = YES;
     self.table.rowHeight = 24;
     self.table.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
-    for (NSArray *spec in @[@[@"ECU", @"ECU", @82], @[@"Ordinal", @"Row", @44], @[@"Item", @"Item", @54],
-                            @[@"Label", @"Recorded signal", @175], @[@"Packet", @"Packet", @60],
-                            @[@"Tick", @"Tick (ms)", @96], @[@"Raw", @"Raw value", @105], @[@"Source", @"Bytes", @90]]) {
-        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:spec[0]];
-        column.title = spec[1];
-        column.width = [spec[2] doubleValue];
-        column.editable = NO;
-        [self.table addTableColumn:column];
-    }
     NSScrollView *scroll = [NSScrollView new];
     scroll.documentView = self.table;
     scroll.hasVerticalScroller = YES;
@@ -114,9 +106,33 @@ static NSDictionary *RecordingPage(char *json) {
 
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)tableView { return self.rows.count; }
 
+- (void)configureTable:(BOOL)report {
+    if (self.table.numberOfColumns && self.report == report) return;
+    self.rows = @[];
+    [self.table reloadData];
+    for (NSTableColumn *column in self.table.tableColumns.copy) [self.table removeTableColumn:column];
+    self.report = report;
+    self.table.accessibilityLabel = report ? @"Saved Health Check" : @"Recorded signals";
+    self.flags.hidden = self.slider.hidden = self.back.hidden = self.next.hidden = self.play.hidden = report;
+    NSArray *specs = report ?
+        @[@[@"ECU", @"ECU", @52], @[@"Source", @"Source", @116], @[@"Code", @"Code", @68],
+          @[@"Label", @"Description", @182], @[@"Detail", @"Detail", @136], @[@"Value", @"Value", @86]] :
+        @[@[@"ECU", @"ECU", @82], @[@"Ordinal", @"Row", @44], @[@"Item", @"Item", @54],
+          @[@"Label", @"Recorded signal", @175], @[@"Packet", @"Packet", @60],
+          @[@"Tick", @"Tick (ms)", @96], @[@"Raw", @"Raw value", @105], @[@"Source", @"Bytes", @90]];
+    for (NSArray *spec in specs) {
+        NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:spec[0]];
+        column.title = spec[1];
+        column.width = [spec[2] doubleValue];
+        column.editable = NO;
+        [self.table addTableColumn:column];
+    }
+}
+
 - (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)index {
     NSDictionary *row = self.rows[index];
     NSString *key = column.identifier;
+    if (self.report) return row[key];
     if ([key isEqual:@"ECU"]) return [NSString stringWithFormat:@"%d · %04d", [row[@"System"] intValue] + 1, [row[key] intValue]];
     if ([key isEqual:@"Ordinal"]) return @([row[key] intValue] + 1);
     if (row[key]) return row[key];
@@ -131,8 +147,14 @@ static NSDictionary *RecordingPage(char *json) {
 - (void)displayIndex:(NSInteger)index flag:(NSInteger)flag {
     NSDictionary *page = RecordingPage(macstream_recording_page(self.handle, (int)self.captures.indexOfSelectedItem, (int)index, (int)flag));
     NSInteger count = [page[@"Count"] integerValue], selected = [page[@"Index"] integerValue];
-    self.rows = [page[@"Rows"] isKindOfClass:NSArray.class] ? page[@"Rows"] : @[];
+    [self configureTable:page[@"Summary"] != nil];
+    id rows = self.report ? page[@"Report"] : page[@"Rows"];
+    self.rows = [rows isKindOfClass:NSArray.class] ? rows : @[];
     [self.table reloadData];
+    if (self.report) {
+        self.position.stringValue = page[@"Summary"];
+        return;
+    }
     self.slider.maxValue = MAX(1, count - 1);
     self.slider.integerValue = selected;
     self.delay = [page[@"DelayMS"] integerValue];
@@ -195,7 +217,7 @@ static NSDictionary *RecordingPage(char *json) {
 void OpenRecording(NSWindow *parent, NSButton *button) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"tse"]];
-    panel.message = @"Open a saved Techstream recording for offline playback.";
+    panel.message = @"Review a Techstream recording or Health Check offline.";
     [panel beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK) return;
         NSURL *url = panel.URL;
@@ -207,7 +229,7 @@ void OpenRecording(NSWindow *parent, NSButton *button) {
                 button.enabled = YES;
                 if (!handle) {
                     NSAlert *alert = [NSAlert new];
-                    alert.messageText = @"Couldn’t open this recording";
+                    alert.messageText = @"Couldn’t open this event";
                     alert.informativeText = page[@"Error"] ?: @"Invalid event file.";
                     [alert beginSheetModalForWindow:parent completionHandler:nil];
                     return;

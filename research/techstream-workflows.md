@@ -4,7 +4,7 @@ The local map's `workflow-validation.csv` indexes 90 English topics and four add
 
 ## Static evidence
 
-The map's executable inventory contains 611 paths (574 DLL, 28 EXE, five SYS, four OCX), 554 case-insensitive filenames and 581 distinct hashes. Of those paths, 424 are under Techstream_Bin. These are inventory counts, not decompilation counts.
+The map's executable inventory contains 611 paths (574 DLL, 28 EXE, five SYS, four OCX), 554 case-insensitive filenames and 581 distinct hashes. Of those paths, 424 are under Techstream_Bin. These counts measure file inventory only.
 
 REA inspected the [installer identified in the README](../README.md#reverse-engineering-findings). The nested setup executable has SHA-256 `3a799de327e9ef46dffae8a066ad000ee899a0e1bbedbd9bd090dd690186bc46`. Static cabinet extraction matched the map hashes for Techstream_Bin/GTSFileController.dll (`4c769d8da3fb6747e12e2e6c8bae84e722dcbaa8aa14e79e467b27e77933855b`) and DatMonCommon.dll (`69b4984cff21632ace4e6b16829cb5197b68c169d3d2f3b0a832fca6ecf05118`). Matching hashes establish build identity only.
 
@@ -26,9 +26,19 @@ Hopper found 189 GFC export names in the file controller. In that image, the rou
 
 In **Saved Data → Open .tse…**, select an event and choose a capture. **Play** advances through the recorded packet times. **Previous**, **Next** and the slider let you review a single step. Repeated ticks remain separate within a system. The table shows all definitions, including blank rows when a definition has no sample. Row numbers start at one. Packet numbers start at zero.
 
-**Jump to flag** looks up each ECU's latest packet at or before the marker. Outside its recording range an ECU keeps its prior position and the viewer shows a warning. At tick 1041 in the synthetic dual flag event, the two systems show ticks 1041 and 1017. The viewer preserves unsigned rollover for short captures. It rejects ambiguous spans of at least half a 32-bit clock and backwards jumps. The timer uses a 16 ms minimum between steps. This is a review tool, not a precision clock.
+**Jump to flag** looks up each ECU's latest packet at or before the marker. Outside its recording range an ECU keeps its prior position and the viewer shows a warning. At tick 1041 in the synthetic dual flag event, the two systems show ticks 1041 and 1017. The viewer preserves unsigned rollover for short captures. It rejects ambiguous spans of at least half a 32-bit clock and backwards jumps. The timer uses a 16 ms minimum between steps, so use the packet ticks for timing measurements.
 
 Playback uses an in-memory event and independent cursors. Closing the viewer releases them. The original event, current vehicle profile and Saved Data library stay unchanged.
+
+### Health Checks
+
+Choose a visit from the same menu to review its stored results. **List 1** and **List 2** preserve the two separate report lists. **Codes 1** and **Codes 2** are separate collections within one ECU. Their relationship to the Enhanced and Generic tabs still needs verification. A repeated code stays with the ECU and source that reported it. **Unmatched ECU** indicates a category missing from the event directory. The optional catalog lookup leaves that category unresolved.
+
+Freeze-frame rows show the stored text and raw sample under its fault code. The permanent-code indicator comes from the saved report flag. Calibration availability reflects a stored result at the time of the visit. No update service is contacted. The table displays up to 10,000 rows or 4 MiB of text per report and indicates truncation.
+
+The file controller paths at 0x1006B340 and 0x1009C730 and the map's report examples informed the 0x1027 reader. It distinguishes an absent Health Check section from an enabled empty section and supports body modes 0 and 1. It tries two-byte permanent descriptor keys, then four-byte keys on a section parse failure. Unknown supplemental groups, conversion details, parts of the permanent descriptors and trailer metadata are skipped. This is a read-only view of the supported fields.
+
+### Command-line export
 
 Run from the repository root with Go 1.23 or newer. Keep output private. Recordings can contain personal labels and marker notes.
 
@@ -60,6 +70,7 @@ The optional test checks the local 84-event corpus. No vendor data is bundled. I
 | `dual-data-list.md`, `tundra-dual-import-expected.json` | 20 dual captures. Compared every expected field on the Tundra HEV example, including two captures, four system positions, 12 definitions and 36 samples. | The selector, category, item and group index refer to this catalog version. |
 | `saved-active-test-recordings.md`, `active-test-dual-recordings.md` | 13 single and three dual captures. Checked historical ownership, selection adjustment, 18 signal definitions and 54 raw values and times on the dual example. | Details inside grouped test parameters are skipped. There is no path here to issue commands. |
 | Other events | 53 events had supported recordings, 30 had none. One directory-only fixture, `synthetic-two-ecu.tse`, has placeholder buffers and is rejected. | A file without a supported recording can still contain other useful records. |
+| `saved-health-checks.md`, `check_health_profile_import.py` | 16 reports in 15 events. Compared the two visits, Tundra ECU order, duplicate codes, two freeze-frame samples, both permanent descriptor widths and saved calibration results. | Synthetic data only. Catalog names require the optional database lookup. |
 
 The parser limits input to 64 MiB, 4,096 systems, 65,536 definitions and one million sample slots. It preserves packet order and calculates elapsed milliseconds per system with unsigned 32-bit rollover. A position in a capture and a definition ordinal distinguish duplicate names and IDs. First matching help entries win, even for sentinel IDs. The optional lookup keeps conflicting field candidates.
 

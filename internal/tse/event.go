@@ -14,10 +14,11 @@ import (
 const MaxSize = 64 << 20
 
 type Event struct {
-	Owners   []uint32  `json:"directory_ecus,omitempty"`
-	Revision uint16    `json:"revision"`
-	Selector *Selector `json:"profile,omitempty"`
-	Captures []Capture `json:"captures"`
+	Health   []HealthReport `json:"health_checks"`
+	Owners   []uint32       `json:"directory_ecus,omitempty"`
+	Revision uint16         `json:"revision"`
+	Selector *Selector      `json:"profile,omitempty"`
+	Captures []Capture      `json:"captures"`
 }
 
 type Selector struct {
@@ -169,6 +170,13 @@ func Parse(data []byte) (event *Event, err error) {
 		event.Selector = &Selector{v.word(), v.word()}
 		v.take(80)
 		v.done()
+	}
+	context = "HealthCheck"
+	reports := section(shared["HealthCheck"], shared["TimeStamp"])
+	if flags[0]&0x40 != 0 {
+		event.Health = healthChecks(reports, event.Owners)
+	} else {
+		reports.done()
 	}
 	budget := limits{samples: 1000000, signals: 65536, systems: 4096}
 	context = "DualData"

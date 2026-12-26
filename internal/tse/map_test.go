@@ -55,6 +55,10 @@ func TestLocalMap(t *testing.T) {
 				t.Logf("%s: %v", f.Name, err)
 				continue
 			}
+			if len(event.Health) > 0 {
+				counts["health events"]++
+				counts["reports"] += len(event.Health)
+			}
 			if len(event.Captures) == 0 {
 				counts["no recordings"]++
 				continue
@@ -64,7 +68,7 @@ func TestLocalMap(t *testing.T) {
 				counts[c.Kind]++
 			}
 		}
-		want := map[string]int{"decoded": 53, "no recordings": 30, "rejected": 1, "DataList": 97, "DrvRec": 6, "DualData": 20, "ATest": 13, "ATestD": 3}
+		want := map[string]int{"health events": 15, "reports": 16, "decoded": 53, "no recordings": 30, "rejected": 1, "DataList": 97, "DrvRec": 6, "DualData": 20, "ATest": 13, "ATestD": 3}
 		if !reflect.DeepEqual(counts, want) {
 			t.Fatalf("recording inventory changed: %v, want %v", counts, want)
 		}
@@ -124,6 +128,64 @@ func TestLocalMap(t *testing.T) {
 
 		return output
 	}
+	t.Run("Health", func(t *testing.T) {
+		report := func(name string) []HealthReport {
+			t.Helper()
+			e, err := Parse(read("synthetic-" + name + ".tse"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			return e.Health
+		}
+		visits := report("health-check")
+		if len(visits) != 2 || visits[0].Name != "Visit 1" || len(visits[0].Lists[0]) != 2 || visits[0].Lists[0][1].Text != "Main Body" || len(visits[1].Lists[0]) != 0 || len(visits[1].Lists[1]) != 1 || visits[1].Lists[1][0].Text != "ABS" {
+			t.Fatal("incorrect visit order or row ownership")
+		}
+		for _, name := range []string{"permanent-reader", "permanent-writer"} {
+			r := report(name)[0]
+			if r.HasPermanent == nil || !*r.HasPermanent || len(r.Results) != 3 || r.Results[0].Permanent[1].Code != "P2345" || r.Results[0].Permanent[0].Code != r.Results[0].Faults[0].Code || r.Results[1].Permanent[0].Code != "P1234" {
+				t.Fatalf("%s: incorrect permanent code associations", name)
+			}
+		}
+		updates := report("health-calibrations")[0].Results
+		if updates[0].Updates[0].Availability != "YES" || updates[0].Updates[1].Availability != "NA" || updates[1].Updates[0].Availability != "ERROR" {
+			t.Fatal("incorrect calibration result")
+		}
+		e, err := Parse(read("synthetic-tundra-health-check.tse"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Selector == nil || e.Selector.ModelID != 12481 {
+			t.Fatal("wrong model")
+		}
+		rows := e.Health[0].Results
+		if len(rows) != 3 || rows[0].Category != 449 || *rows[0].DirectoryIndex != 1 || rows[1].Category != 372 || *rows[1].DirectoryIndex != 0 || rows[2].Category != 999 || rows[2].DirectoryIndex != nil {
+			t.Fatal("incorrect ECU ownership")
+		}
+		for _, r := range rows[:2] {
+			if r.First[0].Code != "C1234" || r.Second[0].Code != "C1234" {
+				t.Fatal("lost a code occurrence")
+			}
+		}
+		fault := rows[0].Faults[0]
+		if fault.Code != "P1234" || fault.Fields[0].ID != 21 || !reflect.DeepEqual(fault.Fields[0].Samples, []FaultSample{{7, "Before"}, {8, "At fault"}}) {
+			t.Fatal("incorrect fault samples")
+		}
+		var mapped struct {
+			Reports []struct {
+				Results []struct {
+					Modules []struct{ Module string } `json:"module_candidates"`
+				} `json:"extended_results"`
+			} `json:"health_checks"`
+		}
+		if err := json.Unmarshal(annotate(t, e), &mapped); err != nil {
+			t.Fatal(err)
+		}
+		m := mapped.Reports[0].Results
+		if m[0].Modules[0].Module != "Main Body" || m[1].Modules[0].Module != "Engine" || len(m[2].Modules) != 0 {
+			t.Fatal("incorrect offline module names")
+		}
+	})
 	t.Run("Substitution", func(t *testing.T) {
 		e, err := Parse(read("synthetic-tundra-model-id.tse"))
 		if err != nil {

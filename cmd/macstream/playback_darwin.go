@@ -24,9 +24,11 @@ type recordingViewer struct {
 
 type recordingPage struct {
 	tse.Frame
-	Titles []string `json:",omitempty"`
-	Flags  []string `json:",omitempty"`
-	Error  string   `json:",omitempty"`
+	Report  []reportLine `json:",omitempty"`
+	Summary string       `json:",omitempty"`
+	Titles  []string     `json:",omitempty"`
+	Flags   []string     `json:",omitempty"`
+	Error   string       `json:",omitempty"`
 }
 
 func recordingJSON(page recordingPage) *C.char {
@@ -48,8 +50,8 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 	if err != nil {
 		return nil, recordingPage{Error: err.Error()}
 	}
-	if len(event.Captures) == 0 {
-		return nil, recordingPage{Error: "This event has no supported recordings."}
+	if len(event.Captures) == 0 && len(event.Health) == 0 {
+		return nil, recordingPage{Error: "This event has no supported recordings or Health Checks."}
 	}
 	var page recordingPage
 	names := map[string]string{"DataList": "Data List", "DualData": "Dual Data List", "DrvRec": "Drive Recorder", "ATest": "Recorded Active Test", "ATestD": "Recorded Dual Active Test"}
@@ -64,10 +66,20 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 		}
 		page.Titles = append(page.Titles, title)
 	}
+	for i, r := range event.Health {
+		title := fmt.Sprintf("Health Check %d", i+1)
+		if r.Name != "" {
+			title += " · " + r.Name
+		}
+		page.Titles = append(page.Titles, title)
+	}
 	return &recordingViewer{event: event, selected: -1}, page
 }
 
 func (v *recordingViewer) page(capture, index, flag int) recordingPage {
+	if i := capture - len(v.event.Captures); i >= 0 && i < len(v.event.Health) {
+		return healthPage(v.event.Health[i])
+	}
 	if capture < 0 || capture >= len(v.event.Captures) {
 		return recordingPage{Error: "Unknown capture."}
 	}
