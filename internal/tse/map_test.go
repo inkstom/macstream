@@ -40,6 +40,7 @@ func TestLocalMap(t *testing.T) {
 		}
 		return b
 	}
+	t.Run("Monitors", func(t *testing.T) { checkMonitorMap(t, read) })
 	t.Run("FaultReports", func(t *testing.T) { checkFaultReports(t, read) })
 	t.Run("Definitions", func(t *testing.T) { checkDefinitions(t, path) })
 	t.Run("SavedHistory", func(t *testing.T) { checkHistoryMap(t, read) })
@@ -67,6 +68,8 @@ func TestLocalMap(t *testing.T) {
 			counts["CAN reports"] += len(event.CAN)
 			counts["operation reports"] += len(event.Operations)
 			counts["time stamps"] += len(event.TimeStamps)
+			counts["behavior reports"] += len(event.Behaviors)
+			counts["error reports"] += len(event.Errors)
 			for _, r := range event.Faults {
 				counts[r.Kind]++
 			}
@@ -84,10 +87,11 @@ func TestLocalMap(t *testing.T) {
 			}
 		}
 		want := map[string]int{
-			"viewable": 78, "health events": 15, "reports": 16, "time stamps": 2,
+			"viewable": 83, "health events": 15, "reports": 16, "time stamps": 2,
+			"FuelCon": 3, "Oscillo": 4, "behavior reports": 5, "error reports": 2,
 			"DTCMon": 6, "DTCP5": 16, "PreFFD": 3,
 			"CAN reports": 4, "operation reports": 3,
-			"decoded": 53, "no recordings": 30, "rejected": 1,
+			"decoded": 56, "no recordings": 27, "rejected": 1,
 			"DataList": 97, "DrvRec": 6, "DualData": 20, "ATest": 13, "ATestD": 3,
 		}
 		if !reflect.DeepEqual(counts, want) {
@@ -149,6 +153,18 @@ func TestLocalMap(t *testing.T) {
 
 		return output
 	}
+	t.Run("ScopeOwner", func(t *testing.T) {
+		e, err := Parse(read("synthetic-scope-channel-samples.tse"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.Selector = &Selector{ModelID: 12481}
+		e.Captures[0].Systems[0].ECU = 372
+		output := annotate(t, e)
+		if !bytes.Contains(output, []byte(`"Engine"`)) || bytes.Contains(output, []byte(`"field_candidates"`)) {
+			t.Fatal("scope must retain its owner without assigning ECU Data List fields to channels")
+		}
+	})
 	t.Run("FaultCatalog", func(t *testing.T) {
 		checkFaultCatalog(t, annotate)
 	})

@@ -75,6 +75,11 @@ def definitions(db, model_id, category):
             """SELECT section, source_row, code_text, name, match_rule
                FROM communication_code_candidate WHERE region=? AND ecu_file=? COLLATE NOCASE
                ORDER BY section, source_row""", params)]
+        row["behavior_definitions"] = [dict(b) for b in db.execute(
+            """SELECT section, source_row, kind, display_code, numeric_code, label,
+                      comment, trigger_memo, ffd_group_kind, ffd_group_number
+               FROM behavior_definition WHERE region=? AND ecu_file=? COLLATE NOCASE
+               ORDER BY section, source_row""", params)]
         modules.append(row)
     return {"profile": profile, "module_definitions": modules}
 
@@ -99,6 +104,10 @@ def annotate(db, event):
 
     for report in event.get("operation_history") or []:
         report["module_candidates"] = lookup_modules(report["ecu"])
+
+    for report in event.get("behavior_history") or []:
+        if report["directory_index"] is not None:
+            report["module_candidates"] = lookup_modules(report["ecu"])
 
     @lru_cache(maxsize=64)
     def definitions_by_code(ecu_file, section):
@@ -133,6 +142,9 @@ def annotate(db, event):
         for system in capture["systems"]:
             ecu = system["ecu_id"]
             system["module_candidates"] = lookup_modules(ecu)
+            # The ECU owns the scope capture. Its Data List uses unrelated item IDs.
+            if capture.get("kind") == "Oscillo":
+                continue
             module = unique(system["module_candidates"])
             if not module or not module["ecu_file"]:
                 continue
@@ -192,7 +204,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("catalog", type=Path, help="Local catalog.sqlite or map ZIP")
     parser.add_argument("--definitions", type=int, metavar="PROFILE",
-                        help="List operation factors and communication code definitions for a profile")
+                        help="List operation, behavior and communication definitions for a profile")
     parser.add_argument("--category", type=int, help="Limit definitions to one ECU category")
     args = parser.parse_args()
     if args.category is not None and args.definitions is None:

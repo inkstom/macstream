@@ -49,6 +49,7 @@ func TestFaultBoundaries(t *testing.T) {
 			for i := tc.idx + 1; i < 17; i++ {
 				binary.LittleEndian.PutUint32(head[30+14*16+2+16+i*16+12:], uint32(len(head)+len(data)))
 			}
+			setTestTail(head, len(data))
 			return append(head, data...)
 		}
 		e, err := Parse(wrap(section))

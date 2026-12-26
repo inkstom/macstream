@@ -68,6 +68,15 @@ func dualEvent() fixture {
 	return append(header, dual...)
 }
 
+// Replacing a synthetic event body also moves the four empty trailing
+// sections. Their offsets precede the 80-byte flag array.
+func setTestTail(header fixture, size int) {
+	for i := 1; i <= 4; i++ {
+		at := len(header) - 80 - 16*i + 12
+		binary.LittleEndian.PutUint32(header[at:], uint32(len(header)+size))
+	}
+}
+
 func TestDualData(t *testing.T) {
 	data := dualEvent()
 	event, err := Parse(data)

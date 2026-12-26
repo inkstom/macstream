@@ -17,6 +17,7 @@ import (
 
 // Each viewer owns an independent handle, unrelated to the diagnostic worker.
 type recordingViewer struct {
+	monitors []int
 	event    *tse.Event
 	selected int
 	playback *tse.Playback
@@ -58,7 +59,16 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 	}
 	var page recordingPage
 	names := map[string]string{"DataList": "Data List", "DualData": "Dual Data List", "DrvRec": "Drive Recorder", "ATest": "Recorded Active Test", "ATestD": "Recorded Dual Active Test"}
-	for _, c := range event.Captures {
+	v := &recordingViewer{event: event, selected: -1}
+	for i, c := range event.Captures {
+		if c.Scope != nil || c.Fuel != nil {
+			samples := hasRecordedSamples(&c)
+			page.Titles = append(page.Titles, monitorTitle(&c, event.Owners[*c.DirectoryIndex], !samples))
+			if samples {
+				v.monitors = append(v.monitors, i)
+			}
+			continue
+		}
 		var ids []string
 		for _, s := range c.Systems {
 			ids = append(ids, fmt.Sprintf("%04d", s.ECU))
@@ -87,7 +97,17 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 		r := &event.Faults[i]
 		page.Titles = append(page.Titles, reportTitle(faultTitle(r.Kind), r.Index, fmt.Sprintf("ECU %04d", r.ECU))+reportSuffix(r.Name))
 	}
-	return &recordingViewer{event: event, selected: -1}, page
+	for i := range event.Behaviors {
+		page.Titles = append(page.Titles, behaviorTitle(&event.Behaviors[i]))
+	}
+	for i := range event.Errors {
+		page.Titles = append(page.Titles, reportTitle("Error report", i, event.Errors[i].Header[0]))
+	}
+	for _, i := range v.monitors {
+		c := &event.Captures[i]
+		page.Titles = append(page.Titles, monitorTitle(c, event.Owners[*c.DirectoryIndex], true))
+	}
+	return v, page
 }
 
 func (v *recordingViewer) page(capture, index, flag int) recordingPage {
@@ -117,6 +137,18 @@ func (v *recordingViewer) page(capture, index, flag int) recordingPage {
 		if i < len(v.event.Faults) {
 			return faultPage(&v.event.Faults[i], flag)
 		}
+		i -= len(v.event.Faults)
+		if i < len(v.event.Behaviors) {
+			return behaviorPage(&v.event.Behaviors[i], flag)
+		}
+		i -= len(v.event.Behaviors)
+		if i < len(v.event.Errors) {
+			return errorPage(&v.event.Errors[i], flag)
+		}
+		i -= len(v.event.Errors)
+		if i < len(v.monitors) {
+			return monitorPage(&v.event.Captures[v.monitors[i]], flag)
+		}
 	}
 	if capture < 0 || capture >= len(v.event.Captures) {
 		return recordingPage{Error: "Unknown capture."}
@@ -125,6 +157,10 @@ func (v *recordingViewer) page(capture, index, flag int) recordingPage {
 	if v.selected != capture || index == -1 {
 		index = 0
 		c := &v.event.Captures[capture]
+		if (c.Scope != nil || c.Fuel != nil) && !hasRecordedSamples(c) {
+			v.selected, v.playback = -1, nil
+			return monitorPage(c, flag)
+		}
 		p, err := tse.NewPlayback(c)
 		if err != nil {
 			return recordingPage{Error: err.Error()}

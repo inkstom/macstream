@@ -12,6 +12,7 @@ static NSDictionary *RecordingPage(char *json) {
 @property NSDictionary *trace;
 @property NSString *caption;
 @property double elapsed;
+@property NSInteger stepIndex;
 @property (copy) void (^seek)(int);
 @end
 
@@ -20,11 +21,16 @@ static NSDictionary *RecordingPage(char *json) {
     return NSMakeRect(92, 19, NSWidth(self.bounds) - 105, NSHeight(self.bounds) - 46);
 }
 
+- (double)axisSpan {
+    NSInteger steps = [self.trace[@"StepCount"] integerValue];
+    return steps > 0 ? steps - 1 : [self.trace[@"DurationMS"] doubleValue];
+}
+
 - (void)moveToEvent:(NSEvent *)event {
     NSRect area = self.plotArea;
     NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
     double fraction = (pt.x - NSMinX(area)) / MAX(1, NSWidth(area));
-    if (self.trace && self.seek) self.seek((int)llround(MIN(1, MAX(0, fraction)) * [self.trace[@"DurationMS"] doubleValue]));
+    if (self.trace && self.seek) self.seek((int)llround(MIN(1, MAX(0, fraction)) * self.axisSpan));
 }
 - (void)mouseDown:(NSEvent *)event { [self moveToEvent:event]; }
 - (void)mouseDragged:(NSEvent *)event { [self moveToEvent:event]; }
@@ -43,7 +49,8 @@ static NSDictionary *RecordingPage(char *json) {
     [title drawInRect:NSMakeRect(0, NSHeight(self.bounds)-18, NSWidth(self.bounds), 18)
        withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
                         NSForegroundColorAttributeName: NSColor.labelColor}];
-    double low = DBL_MAX, high = -DBL_MAX, duration = [self.trace[@"DurationMS"] doubleValue];
+    BOOL byStep = [self.trace[@"StepCount"] integerValue] > 0;
+    double low = DBL_MAX, high = -DBL_MAX, duration = self.axisSpan;
     for (NSArray *point in points) {
         low = MIN(low, [point[1] doubleValue]);
         high = MAX(high, [point[1] doubleValue]);
@@ -56,8 +63,9 @@ static NSDictionary *RecordingPage(char *json) {
         NSString *value = [NSString stringWithFormat:@"%.6g", low + (high-low) * i / 2];
         [value drawAtPoint:NSMakePoint(0, y-7) withAttributes:axis];
     }
-    [@"0 ms" drawAtPoint:NSMakePoint(NSMinX(area), 0) withAttributes:axis];
-    NSString *end = [NSString stringWithFormat:@"%.0f ms", duration];
+    [(byStep ? @"Step 1" : @"0 ms") drawAtPoint:NSMakePoint(NSMinX(area), 0) withAttributes:axis];
+    NSString *end = byStep ? [NSString stringWithFormat:@"Step %.0f", duration + 1] :
+                              [NSString stringWithFormat:@"%.0f ms", duration];
     [end drawAtPoint:NSMakePoint(NSMaxX(area)-[end sizeWithAttributes:axis].width, 0) withAttributes:axis];
     double scale = NSWidth(area) / MAX(1, duration);
     NSBezierPath *line = [NSBezierPath bezierPath];
@@ -70,8 +78,9 @@ static NSDictionary *RecordingPage(char *json) {
         if (points.count <= 50) [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x-2.5, pt.y-2.5, 5, 5)] fill];
     }
     [line stroke];
-    if (self.elapsed >= 0 && self.elapsed <= duration) {
-        CGFloat x = NSMinX(area) + scale * self.elapsed;
+    double position = byStep ? self.stepIndex : self.elapsed;
+    if (position >= 0 && position <= duration) {
+        CGFloat x = NSMinX(area) + scale * position;
         [NSColor.labelColor setStroke];
         [NSBezierPath strokeLineFromPoint:NSMakePoint(x, NSMinY(area)-3) toPoint:NSMakePoint(x, NSMaxY(area)+3)];
     }
@@ -158,11 +167,12 @@ static NSDictionary *RecordingPage(char *json) {
     self.plot.toolTip = @"Select a signal above. Click or drag on its graph to seek.";
     [self.plot.heightAnchor constraintEqualToConstant:136].active = YES;
     __weak RecordingSheet *weakSelf = self;
-    self.plot.seek = ^(int ms) {
+    self.plot.seek = ^(int position) {
         RecordingSheet *viewer = weakSelf;
         if (!viewer.handle || viewer.report) return;
         [viewer pause];
-        [viewer displayIndex:macstream_recording_seek(viewer.handle, ms) flag:-1];
+        BOOL byStep = [viewer.plot.trace[@"StepCount"] integerValue] > 0;
+        [viewer displayIndex:byStep ? position : macstream_recording_seek(viewer.handle, position) flag:-1];
     };
     NSStackView *stack = [NSStackView stackViewWithViews:@[title, choices, scroll, self.plot, self.position, controls]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
@@ -214,7 +224,19 @@ static NSDictionary *RecordingPage(char *json) {
         @[@[@"ECU", @"ECU", @65], @[@"Item", @"Item", @50],
           @[@"Label", @"Recorded signal", @154], @[@"Display", @"Display", @90], @[@"Unit", @"Unit", @48],
           @[@"Packet", @"Packet", @54], @[@"Tick", @"Tick (ms)", @80], @[@"Raw", @"Raw", @72], @[@"Source", @"Bytes", @66]];
-    if ([layout isEqual:@"enhanced5"]) {
+    if ([layout isEqual:@"attachments"]) {
+        specs = @[@[@"Source", @"Attachment", @122], @[@"Label", @"Recorded filename", @314],
+                  @[@"Detail", @"File offset", @124], @[@"Value", @"Bytes", @122]];
+    } else if ([layout isEqual:@"errorText"]) {
+        specs = @[@[@"Source", @"Field", @130], @[@"Label", @"Stored text", @568]];
+    } else if ([layout isEqual:@"monitor"]) {
+        specs = @[@[@"Source", @"Source", @120], @[@"Label", @"Saved field", @194],
+                  @[@"Detail", @"Detail", @228], @[@"Value", @"Stored value", @138]];
+    } else if ([layout isEqual:@"behavior"]) {
+        specs = @[@[@"Source", @"Source", @116], @[@"Code", @"Code", @78],
+                  @[@"Label", @"Saved field", @192], @[@"Detail", @"Detail", @184],
+                  @[@"Value", @"Raw", @104]];
+    } else if ([layout isEqual:@"enhanced5"]) {
         specs = @[@[@"Code", @"DTC", @90], @[@"Label", @"Description", @168], @[@"Detail", @"Detail", @152],
                   @[@"Status1", @"Confirmed", @88], @[@"Status2", @"Pending", @74],
                   @[@"Status3", @"Test failed", @88], @[@"Value", @"Count", @48]];
@@ -338,6 +360,7 @@ static NSDictionary *RecordingPage(char *json) {
     }
     self.updating = NO;
     self.plot.elapsed = [page[@"ElapsedMS"] doubleValue];
+    self.plot.stepIndex = selected;
     self.snapshotNumber = [page[@"SnapshotNumber"] integerValue];
     if (index < 0) [self updateTrace];
     self.plot.needsDisplay = YES;

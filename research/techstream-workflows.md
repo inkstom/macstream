@@ -74,7 +74,7 @@ To browse definitions for a specific vehicle profile without opening a recording
 python3 script/techstream-recordings.py "/path/to/Techstream-18.00.008-map.zip" --definitions 12481 --category 449
 ```
 
-Each module lists operation factors and communication code candidates from its own catalog file. These definitions do not establish vehicle fitment, an operation occurrence or a fault. Empty display IDs remain empty.
+Each module lists operation factors, communication code candidates and behavior definitions from its own catalog file. These definitions do not establish vehicle fitment, an operation occurrence or a fault. Empty display IDs remain empty.
 
 ### Trouble codes and freeze frames
 
@@ -93,6 +93,22 @@ The optional catalog step uses the selected profile and a unique module match. P
 | PreFFD to OpeInope | 0xFFFFFF31, revision 0x1027. The predictive report has its own header and settings. | Timing, native graphs, detection position and conversion behavior need comparison with a real recording. |
 
 Static inspection of GTSFileController confirmed the legacy writer's revision at 0x1005F29D, the ordinary call to 0x100621B0 at 0x10063BE4 and the predictive writer's call to 0x10058340 at 0x10075D29. The fault writer calls the field serializer at 0x10058C80 for variable and fixed entries. The map supplies the status and grid behavior. MacStream never asks the vehicle for these reports or clears any codes during import.
+
+### Oscilloscope and fuel monitor
+
+Select a recording to review its signals. The separate scope settings view lists saved channel ranges and the byte offsets and lengths of the layout, definitions and packet buffers. A settings-only capture remains available without inventing samples. The graph scales to the plotted data. When ticks repeat, the horizontal axis uses packet steps so that both observations remain selectable. The table retains each original tick. Scope channels use the recorded definitions. Vehicle Data List item numbers belong to a separate catalog.
+
+**Fuel monitor series** shows the two stored arrays and their descriptors. A non-finite value is displayed as its original eight bytes in little-endian hex. The file evidence does not establish a unit or a distance and volume pairing for these arrays. MacStream leaves the values as recorded.
+
+Static inspection of GTSFileController located the fuel writer at 0x10069FE0 and the 0x1021 revision at 0x1006A03E. The reader at 0x1009AF10 uses marker 0xFFFFFF11 and the same revision. The scope writer at 0x100752A0 sets revision 0x1027 at 0x100752FF.
+
+### Behavior history and error reports
+
+The recording menu separates vehicle-wide history from individual ECU visits. Flag byte 2 uses bit 0x80 for common and ECU sections and 0x40 for ECU sections alone. The viewer groups fields by occurrence and preserves repeated codes in file order. It does not infer elapsed time from a sample byte or link two records by matching their numbers.
+
+**Attachment inventory** lists screenshots, three fixed slots, the VIM log and additional files. Names are display text only. Offsets are absolute byte positions in the original file. MacStream validates lengths and directory boundaries and omits payloads from JSON. **Report metadata** shows the recorded text separately. Names and text may contain private information. No redaction is performed.
+
+The error writer at 0x10064750 sets revision 0x2009 at 0x100647B3. Import supports attachment mode zero. A 32-byte metadata region and the trailing 116 bytes remain uninterpreted.
 
 ### Command-line export
 
@@ -115,7 +131,7 @@ The command writes JSON to standard output. It reads an existing event without o
 
 ```sh
 go test ./internal/tse
-MACSTREAM_TECHSTREAM_MAP="/path/to/Techstream-18.00.008-map.zip" go test -count=1 -v -run TestLocalMap ./internal/tse
+MACSTREAM_TECHSTREAM_MAP="/path/to/Techstream-18.00.008-map.zip" go test -count=1 -v -run TestLocalMap ./internal/tse ./cmd/macstream
 ```
 
 The optional test checks the local 84-event corpus. No vendor data is bundled. Its evidence comes from synthetic files, the format notes and the separate expected JSON in that archive. The tests never execute scripts from the archive.
@@ -131,7 +147,11 @@ The optional test checks the local 84-event corpus. No vendor data is bundled. I
 | `saved-can-bus.md`, `communication-malfunction.md` | Four scans in two files. Checked repeated membership and both display forms of U010187. | No live CAN status or timing inference. |
 | `operation-history.md`, `synthetic-operation-history.tse` | Three reports on two ECUs, with twelve nested entries. Checked the Tundra HEV profile's 28 Main Body, 15 Smart Key and 10 Telematics factor definitions separately. | Occurrence-to-factor matching remains open. |
 | `legacy-fault-reports.md`, `diagnostic-codes-and-freeze-frames.md`, `trouble-code-columns.md`, `predictive-freeze-frames.md` | Six mixed and standalone files hold six legacy, 16 Phase 5 and three predictive reports. Checked 2,048 combinations of type bytes and prior marks against the documented masks. | Offline synthetic examples. No live status or vehicle fitment inference. |
-| Event coverage | 78 of 84 synthetic files have at least one supported recording or report. 53 of those include signal recordings. | Five have no supported content yet. The directory example `synthetic-two-ecu.tse` has placeholder buffers and is rejected. These counts measure file coverage only. |
+| `saved-oscilloscope.md`, `scope-sample-values.md` | Four captures including one settings-only capture. Checked four channels, repeated ticks and 10 range values. | Two range codes remain raw. Hardware calibration and sub-millisecond timing need measurements. |
+| `fuel-consumption.md` | Three captures with monitor metadata and two series per capture. | Series roles, units and trip calculations need a reference recording. |
+| `charging-history.md` | Two common reports and three ECU reports across 0372 and 0449. | Verify field identity and timing on real history. |
+| `error-reports.md` | Two reports. Checked empty attachments, offsets, duplicate lengths and exclusion of file contents from JSON. | Other attachment modes and private text handling require separate verification. |
+| Event coverage | 83 of 84 synthetic files open. 56 include recordings and 27 contain reports alone. The native viewer test traversed 213 menu pages and their available filters. | The directory example `synthetic-two-ecu.tse` has placeholder buffers and is rejected. These counts measure file coverage only. |
 | `saved-health-checks.md`, `check_health_profile_import.py` | 16 reports in 15 events. Compared the two visits, Tundra ECU order, duplicate codes, two freeze-frame samples, both permanent descriptor widths and saved calibration results. | Synthetic data only. Catalog names require the optional database lookup. |
 
 The parser limits input to 64 MiB, 4,096 systems, 65,536 definitions and one million sample slots. It preserves packet order and calculates elapsed milliseconds per system with unsigned 32-bit rollover. A position in a capture and a definition ordinal distinguish duplicate names and IDs. First matching help entries win, even for sentinel IDs. The optional lookup keeps conflicting field candidates.
@@ -151,7 +171,7 @@ Numbers refer to the map's English contents entries unless marked JP. The last c
 | 50–53, 55–56 | Fuel, recorded tests, monitors, utilities and customization | Compare supported menus and simulated replies per profile. A historical recording cannot verify control. |
 | 57–65 | History, charging, recorder, Health Check, timestamps, calibration, CAN, communication faults and predictive codes | Decode each remaining event section independently. Compare saved reports to their referenced ECU and field rows. |
 | 67–76 | Stored data, tree, management, merge, export, playback, compare, edit and append | Verify packet playback, units, duplicate labels, report comparison and edited file round trips. |
-| 80 | Error reports | Verify offline report structure and redaction. |
-| JP 59, 65, 78 | DST-i recording, scope integration and stored data | Establish available device and file evidence before claiming support. |
+| 80 | Error report inventory and metadata | Compare additional attachment modes and verify redaction before sharing. |
+| JP 59, 65, 78 | DST-i recording, scope integration and stored data | Compare saved scope playback with hardware timing and calibration. |
 
 See [internal operation callers](techstream-callers.md) for the separate dispatch audit. Further evidence requires a verified Windows reference environment, real redacted event files, and profile-specific comparisons. Vehicle operations require separate authorization.

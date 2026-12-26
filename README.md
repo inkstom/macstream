@@ -93,6 +93,8 @@ Each input needs `addr`, `ddb` and `reads` keyed by four hex digits. A read has 
 
 Use **Saved Data → Open .tse…** to review Health Checks, Time Stamp reports, CAN Bus Checks, communication faults and Operation History. The report filter narrows a saved scan to a bus group, reporting system or operation group.
 
+The same menu opens saved oscilloscope traces, channel settings, fuel monitor series and behavior histories. Select individual scope packets even when their timestamps match. Error reports list attachments by name, offset and size. MacStream leaves the attachments in the recording. Report text and file names can contain private information.
+
 For saved trouble codes, choose an ECU and visit. Phase 4 offers Enhanced and Generic lists. Phase 5 shows status marks and lets you inspect freeze frames for each occurrence. Predictive reports appear separately. Choose **Changed fields** to compare samples within each field.
 
 You can also play back Data List, Drive Recorder and historical Active Test recordings. Select a signal to graph it, click the graph to seek, or select numeric rows from one ECU and choose **Export Snapshot…**. The [offline recording guide](research/techstream-workflows.md) covers supported values, report details, command-line export and the evidence for each area of the app.

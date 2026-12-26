@@ -57,6 +57,7 @@ func TestHealthSectionIntegrity(t *testing.T) {
 	for i := 5; i < 14; i++ {
 		binary.LittleEndian.PutUint32(head[30+16*i+12:], uint32(len(head)+len(section)))
 	}
+	setTestTail(head, len(section))
 	b := append(head, section...)
 	if e, err := Parse(b); err != nil || len(e.Health) != 2 || len(e.Captures) != 0 {
 		t.Fatalf("valid event: %v", err)

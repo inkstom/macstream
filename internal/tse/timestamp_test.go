@@ -12,6 +12,7 @@ func stampEvent(section fixture) fixture {
 	for i := 6; i < 14; i++ {
 		binary.LittleEndian.PutUint32(head[30+16*i+12:], uint32(len(head)+len(section)))
 	}
+	setTestTail(head, len(section))
 	return append(head, section...)
 }
 

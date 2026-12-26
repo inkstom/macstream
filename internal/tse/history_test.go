@@ -153,6 +153,9 @@ func checkDefinitions(t *testing.T, path string) {
 				Key int    `json:"factor_key"`
 				ID  string `json:"display_id"`
 			} `json:"operation_factors"`
+			Behaviors []struct {
+				Kind string `json:"kind"`
+			} `json:"behavior_definitions"`
 			Codes []struct {
 				Code string `json:"code_text"`
 			} `json:"communication_candidates"`
@@ -168,6 +171,13 @@ func checkDefinitions(t *testing.T, path string) {
 	for _, m := range d.Modules {
 		switch m.Category {
 		case 372:
+			counts := map[string]int{}
+			for _, b := range m.Behaviors {
+				counts[b.Kind]++
+			}
+			if counts["code"] != 174 || counts["data"] != 578 {
+				t.Fatalf("wrong Engine behavior catalog: %v", counts)
+			}
 			for _, code := range m.Codes {
 				if code.Code == "U010187" {
 					found[m.Category] = true

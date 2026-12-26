@@ -14,6 +14,8 @@ import (
 const MaxSize = 64 << 20
 
 type Event struct {
+	Errors     []ErrorReport      `json:"error_reports,omitempty"`
+	Behaviors  []BehaviorReport   `json:"behavior_history,omitempty"`
 	Type       uint32             `json:"event_type"`
 	Faults     []FaultReport      `json:"fault_reports,omitempty"`
 	CAN        []CANReport        `json:"can_bus,omitempty"`
@@ -27,7 +29,7 @@ type Event struct {
 }
 
 func (e *Event) HasContent() bool {
-	return len(e.Captures)+len(e.Health)+len(e.TimeStamps)+len(e.CAN)+len(e.Operations)+len(e.Faults) > 0
+	return len(e.Captures)+len(e.Health)+len(e.TimeStamps)+len(e.CAN)+len(e.Operations)+len(e.Faults)+len(e.Errors)+len(e.Behaviors) > 0
 }
 
 type Selector struct {
@@ -36,6 +38,10 @@ type Selector struct {
 }
 
 type Capture struct {
+	Name           string        `json:"text,omitempty"`
+	Text           string        `json:"second_text,omitempty"`
+	Fuel           *FuelMonitor  `json:"fuel_monitor,omitempty"`
+	Scope          *ScopeCapture `json:"oscilloscope,omitempty"`
 	Time           [8]uint16     `json:"time_words"`
 	Test           *RecordedTest `json:"recorded_test,omitempty"`
 	Kind           string        `json:"kind"`
@@ -159,7 +165,7 @@ func Parse(data []byte) (event *Event, err error) {
 		offsets := c.entries("DataList DTCMon DTCP5 ATest ATestD DrvRec SysChk FuelCon OpeHis ROB Oscillo ABSHis ICSHis AFO2Sn PSDHis PreFFD OpeInope", suffix)
 		modules = append(modules, module{uint32(id), offsets})
 	}
-	c.entries(trailing, "")
+	tail := c.entries(trailing, "")
 	flags := c.take(80)
 	floor := len(data) - len(c)
 	section := func(start, end int) cursor {
@@ -181,6 +187,23 @@ func Parse(data []byte) (event *Event, err error) {
 		v.take(80)
 		v.done()
 	}
+	context = "ErrRep"
+	errors := section(tail["ErrRep"], len(data))
+	if flags[0]&1 != 0 {
+		event.Errors = errorReports(errors, len(data))
+	} else {
+		errors.done()
+	}
+	context = "ROBCommon"
+	common := section(shared["ROBCommon"], shared["MILMessage"])
+	if flags[2]&0x80 != 0 {
+		common.header(0xffffff15, 0x1007)
+		for i := range int(common.word()) {
+			event.Behaviors = append(event.Behaviors, common.behaviorReport(0, nil, i))
+		}
+		common.take(80)
+	}
+	common.done()
 	context = "HealthCheck"
 	reports := section(shared["HealthCheck"], shared["TimeStamp"])
 	if flags[0]&0x40 != 0 {
@@ -223,6 +246,9 @@ func Parse(data []byte) (event *Event, err error) {
 		{"DTCMon", "DTCP5", 0, 4, 0x100c, 0xffffff06},
 		{"DTCP5", "ATest", 3, 8, 0x1027, 0xffffff26},
 		{"PreFFD", "OpeInope", 4, 0x40, 0x1027, 0xffffff31},
+		{"ROB", "Oscillo", 2, 0xc0, 0x1007, 0xffffff14},
+		{"FuelCon", "OpeHis", 1, 4, 0x1021, 0xffffff11},
+		{"Oscillo", "ABSHis", 2, 2, 0x1027, 0xffffff20},
 		{"OpeHis", "ROB", 1, 1, 0x1004, 0xffffff13},
 		{"DataList", "DTCMon", 0, 0x10, 0x1021, 0xffffff05},
 		{"DrvRec", "SysChk", 0, 8, 0x1021, 0xffffff08},
@@ -230,6 +256,9 @@ func Parse(data []byte) (event *Event, err error) {
 		{"ATestD", "DrvRec", 2, 1, 0x1027, 0xffffff21},
 	} {
 		previous := floor
+		if kind.name == "ROB" {
+			previous = shared["MILMessage"]
+		}
 		for j, m := range modules {
 			context = fmt.Sprintf("%s ECU %04d", kind.name, m.id)
 			start, end := m.offsets[kind.name], m.offsets[kind.end]
@@ -247,23 +276,27 @@ func Parse(data []byte) (event *Event, err error) {
 						event.Faults = append(event.Faults, r.faultReport(kind.name, event.Type, m.id, j, i))
 						continue
 					}
+					if kind.name == "ROB" {
+						event.Behaviors = append(event.Behaviors, r.behaviorReport(m.id, &j, i))
+						continue
+					}
 					if kind.name == "OpeHis" {
 						event.Operations = append(event.Operations, r.operationHistory(m.id, j, i))
 						continue
 					}
 					var capture Capture
-					if kind.name == "ATestD" {
+					switch kind.name {
+					case "FuelCon":
+						capture = r.monitorCapture(m.id, i, &budget)
+					case "Oscillo":
+						capture = r.scopeCapture(m.id, i, end, &budget)
+					case "ATestD":
 						capture = r.dual(i, &budget)
-					} else {
+					default:
 						capture.Index = i
 						s := System{ECU: m.id}
 						capture.Time = r.metadata()
-						s.readBuffers(&r, &budget)
-						r.long()
-						capture.Flags = r.markers()
-						r.options(&s)
-						r.group(&s)
-						r.take(84*int(r.word()) + 90)
+						capture.Flags = r.recordingBody(&s, &budget)
 						capture.Systems = []System{s}
 					}
 					capture.Kind = kind.name
@@ -272,7 +305,7 @@ func Parse(data []byte) (event *Event, err error) {
 						capture.Test = r.recordedTest()
 						capture.Test.adjust(&capture.Systems[0])
 					}
-					if kind.name != "ATestD" {
+					if kind.name != "ATestD" && kind.name != "Oscillo" {
 						r.take(80)
 					}
 					event.Captures = append(event.Captures, capture)
@@ -282,6 +315,16 @@ func Parse(data []byte) (event *Event, err error) {
 		}
 	}
 	return event, nil
+}
+
+func (c *cursor) recordingBody(s *System, budget *limits) []Marker {
+	s.readBuffers(c, budget)
+	c.long()
+	flags := c.markers()
+	c.options(s)
+	c.group(s)
+	c.take(84*int(c.word()) + 90)
+	return flags
 }
 
 func (c *cursor) metadata() [8]uint16 {

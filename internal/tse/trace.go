@@ -6,9 +6,11 @@ import (
 	"sort"
 )
 
-// Trace uses milliseconds from the first packet in the entire capture.
-// A late-starting ECU leaves a visible gap before its first sample.
+// Trace uses elapsed milliseconds, except when scope packets share a
+// timestamp. In that case X is the zero-based playback step. DurationMS
+// always records the actual elapsed time, including a possible zero.
 type Trace struct {
+	StepCount  int
 	Points     [][2]float64
 	DurationMS int64
 	Basis      string
@@ -63,11 +65,33 @@ func (p *Playback) Trace(system, ordinal int) Trace {
 		return float64(raw)
 	}
 	clock := p.clocks[system]
+	var steps []int
+	if p.capture.Scope != nil && slices.ContainsFunc(p.timeline, func(t instant) bool { return t.occurrence > 0 }) {
+		result.StepCount = len(p.timeline)
+		steps = make([]int, len(clock))
+		j := 0
+		for i, point := range clock {
+			for p.timeline[j] != point {
+				j++
+			}
+			steps[i] = j
+		}
+	}
+	position := func(i int) int64 {
+		if steps != nil {
+			return int64(steps[i])
+		}
+		return clock[i].ms - base
+	}
+	width := result.DurationMS + 1
+	if steps != nil {
+		width = int64(result.StepCount)
+	}
 	flush := func() {
 		indices := []int{first, low, high, last}
 		slices.Sort(indices)
 		for _, i := range slices.Compact(indices) {
-			result.Points = append(result.Points, [2]float64{float64(clock[i].ms - base), value(i)})
+			result.Points = append(result.Points, [2]float64{float64(position(i)), value(i)})
 		}
 	}
 	for i, x := range samples {
@@ -80,7 +104,7 @@ func (p *Playback) Trace(system, ordinal int) Trace {
 		}
 		bin := i
 		if len(samples) > pixels*2 {
-			bin = int((clock[i].ms - base) * pixels / (result.DurationMS + 1))
+			bin = int(position(i) * pixels / width)
 		}
 		if bin != bucket {
 			if bucket >= 0 {
