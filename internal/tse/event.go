@@ -14,12 +14,15 @@ import (
 const MaxSize = 64 << 20
 
 type Event struct {
-	Health   []HealthReport `json:"health_checks"`
-	Owners   []uint32       `json:"directory_ecus,omitempty"`
-	Revision uint16         `json:"revision"`
-	Selector *Selector      `json:"profile,omitempty"`
-	Captures []Capture      `json:"captures"`
+	TimeStamps []TimeStamp    `json:"time_stamps,omitempty"`
+	Health     []HealthReport `json:"health_checks"`
+	Owners     []uint32       `json:"directory_ecus,omitempty"`
+	Revision   uint16         `json:"revision"`
+	Selector   *Selector      `json:"profile,omitempty"`
+	Captures   []Capture      `json:"captures"`
 }
+
+func (e *Event) HasContent() bool { return len(e.Captures)+len(e.Health)+len(e.TimeStamps) > 0 }
 
 type Selector struct {
 	Index   uint16 `json:"selector_index"`
@@ -178,6 +181,13 @@ func Parse(data []byte) (event *Event, err error) {
 		event.Health = healthChecks(reports, event.Owners)
 	} else {
 		reports.done()
+	}
+	context = "TimeStamp"
+	stamps := section(shared["TimeStamp"], shared["ROBCommon"])
+	if flags[1]&2 != 0 {
+		event.TimeStamps = timeStamps(stamps)
+	} else {
+		stamps.done()
 	}
 	budget := limits{samples: 1000000, signals: 65536, systems: 4096}
 	context = "DualData"

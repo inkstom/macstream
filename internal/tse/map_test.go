@@ -40,6 +40,7 @@ func TestLocalMap(t *testing.T) {
 		}
 		return b
 	}
+	t.Run("TimeStamp", func(t *testing.T) { checkTimeStampMap(t, read) })
 	t.Run("Display", func(t *testing.T) { checkDisplayMap(t, read) })
 	t.Run("Snapshot", func(t *testing.T) { checkSnapshotMap(t, read) })
 	t.Run("Recordings", func(t *testing.T) {

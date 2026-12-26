@@ -44,3 +44,18 @@ func TestHealthReportDisplayLimit(t *testing.T) {
 		t.Fatal("report must show the display limit and preserve source data")
 	}
 }
+
+func TestTimeStampView(t *testing.T) {
+	r := tse.TimeStamp{Name: "Saved", Time: [8]uint16{2024, 12, 0, 9, 13, 14, 15, 0}, Systems: []tse.StampSystem{{Name: "Engine", Codes: []tse.StampCode{{Code: "C1000"}}, Faults: []tse.Fault{{Code: "P1234", Fields: []tse.FaultField{{ID: 9, Samples: []tse.FaultSample{{Raw: 21, Text: "Captured"}}}}}}}}}
+	v := recordingViewer{event: &tse.Event{Health: []tse.HealthReport{{}}, TimeStamps: []tse.TimeStamp{r, {}}}, selected: -1}
+	p := v.page(1, -1, -1)
+	if !strings.Contains(p.Summary, "Report time 12/09/2024 13:14:15") || len(p.Report) != 5 || p.Report[1].Label != "Engine" || p.Report[2].Code != "C1000" || p.Report[4].Code != "P1234" || p.Report[4].Detail != "Captured" || p.Report[4].Value != "21" || p.Report[4].ECU != "" {
+		t.Fatalf("report = %+v", p)
+	}
+	if p := v.page(2, -1, -1); p.Summary != "Saved Time Stamp" || len(p.Report) != 1 {
+		t.Fatal("missing time should remain unknown")
+	}
+	if v.page(3, -1, -1).Error == "" {
+		t.Fatal("accepted nonexistent report")
+	}
+}

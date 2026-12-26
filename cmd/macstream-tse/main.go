@@ -15,8 +15,8 @@ func export(in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(e.Captures) == 0 && len(e.Health) == 0 {
-		return fmt.Errorf("event has no supported recordings or Health Checks")
+	if !e.HasContent() {
+		return fmt.Errorf("event has no supported recordings or reports")
 	}
 	return json.NewEncoder(out).Encode(e)
 }

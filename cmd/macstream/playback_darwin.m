@@ -204,7 +204,7 @@ static NSDictionary *RecordingPage(char *json) {
     self.plot.hidden = report;
     self.snapshot.hidden = report;
     self.table.allowsMultipleSelection = !report;
-    self.table.accessibilityLabel = report ? @"Saved Health Check" : @"Recorded signals";
+    self.table.accessibilityLabel = report ? @"Saved diagnostic report" : @"Recorded signals";
     self.flags.hidden = self.slider.hidden = self.back.hidden = self.next.hidden = self.play.hidden = report;
     NSArray *specs = report ?
         @[@[@"ECU", @"ECU", @52], @[@"Source", @"Source", @116], @[@"Code", @"Code", @68],
@@ -378,7 +378,7 @@ static NSDictionary *RecordingPage(char *json) {
 void OpenRecording(NSWindow *parent, NSButton *button) {
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.allowedContentTypes = @[[UTType typeWithFilenameExtension:@"tse"]];
-    panel.message = @"Review a Techstream recording or Health Check offline.";
+    panel.message = @"Review a Techstream recording, Health Check or Time Stamp offline.";
     [panel beginSheetModalForWindow:parent completionHandler:^(NSModalResponse response) {
         if (response != NSModalResponseOK) return;
         NSURL *url = panel.URL;

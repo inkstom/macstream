@@ -51,8 +51,8 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 	if err != nil {
 		return nil, recordingPage{Error: err.Error()}
 	}
-	if len(event.Captures) == 0 && len(event.Health) == 0 {
-		return nil, recordingPage{Error: "This event has no supported recordings or Health Checks."}
+	if !event.HasContent() {
+		return nil, recordingPage{Error: "This event has no supported recordings or reports."}
 	}
 	var page recordingPage
 	names := map[string]string{"DataList": "Data List", "DualData": "Dual Data List", "DrvRec": "Drive Recorder", "ATest": "Recorded Active Test", "ATestD": "Recorded Dual Active Test"}
@@ -74,12 +74,22 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 		}
 		page.Titles = append(page.Titles, title)
 	}
+	for i, r := range event.TimeStamps {
+		title := fmt.Sprintf("Time Stamp %d", i+1)
+		if r.Name != "" {
+			title += " · " + r.Name
+		}
+		page.Titles = append(page.Titles, title)
+	}
 	return &recordingViewer{event: event, selected: -1}, page
 }
 
 func (v *recordingViewer) page(capture, index, flag int) recordingPage {
 	if i := capture - len(v.event.Captures); i >= 0 && i < len(v.event.Health) {
 		return healthPage(v.event.Health[i])
+	}
+	if i := capture - len(v.event.Captures) - len(v.event.Health); i >= 0 && i < len(v.event.TimeStamps) {
+		return timeStampPage(v.event.TimeStamps[i])
 	}
 	if capture < 0 || capture >= len(v.event.Captures) {
 		return recordingPage{Error: "Unknown capture."}

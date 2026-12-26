@@ -48,6 +48,12 @@ Freeze-frame rows show the stored text and raw sample under its fault code. The 
 
 The file controller paths at 0x1006B340 and 0x1009C730 and the map's report examples informed the 0x1027 reader. It distinguishes an absent Health Check section from an enabled empty section and supports body modes 0 and 1. It tries two-byte permanent descriptor keys, then four-byte keys on a section parse failure. Unknown supplemental groups, conversion details, parts of the permanent descriptors and trailer metadata are skipped. This is a read-only view of the supported fields.
 
+### Time Stamp reports
+
+Choose **Time Stamp** in the recording menu. Each report shows its own saved clock, followed by the available detail text and systems in file order. A system heading groups its standard codes, Phase 5 faults and captured samples. The ECU column stays blank because the stored system word has no verified address mapping. The report time alone cannot establish when a fault occurred.
+
+The reader checks the presence bit in the second flag byte, the boundaries from TimeStamp to ROBCommon and the 0xFFFFFF12 section header with revision 0x1027. The JSON field `time_stamps` preserves the eight report time words, paired details, groups of twelve, nested standard entries and the fault fields supported by the Health Check reader. The viewer shares the Health Check display limits. Trailer bytes and some conversion metadata are skipped. Clock source, elapsed time, key cycle, distance, area filters and other revisions still need verification.
+
 ### Command-line export
 
 Run from the repository root with Go 1.23 or newer. Keep output private. Recordings can contain personal labels and marker notes.
@@ -76,6 +82,7 @@ The optional test checks the local 84-event corpus. No vendor data is bundled. I
 
 | Source in the map | Result | Limit |
 | --- | --- | --- |
+| `saved-time-stamps.md`, `synthetic-time-stamp.tse` | Two reports with separate clocks, systems, standard entries, Phase 5 faults and freeze-frame values. Tested malformed headers, inconsistent flags and truncated data separately. | Synthetic records only. Numeric time and distance fields remain uninterpreted. |
 | `numeric-conversion-checks.csv`, `special-conversion-checks.csv`, saved display events | 432 standard scales, 72 light-sensor checks and seven synthetic events covering labels, thresholds, numeric formats and byte ordering. | Remaining special converters, local encodings and genuine events need verification. |
 | `synthetic-snapshot-graph.json`, `synthetic-snapshot-table.txt` | Exact byte comparison, plus a two-column saved decimal export. | Single-system packet export. Native grouping and date localization remain open. |
 | `stored-event-files.md`, `drive-recorder.md` | Directory revisions 0x102A–0x102C. The corpus yielded 97 Data List and six Drive Recorder captures. | Counts alone do not verify every sample. |
