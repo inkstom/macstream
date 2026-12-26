@@ -40,6 +40,8 @@ func TestLocalMap(t *testing.T) {
 		}
 		return b
 	}
+	t.Run("Display", func(t *testing.T) { checkDisplayMap(t, read) })
+	t.Run("Snapshot", func(t *testing.T) { checkSnapshotMap(t, read) })
 	t.Run("Recordings", func(t *testing.T) {
 		counts := map[string]int{}
 		for _, f := range z.File {

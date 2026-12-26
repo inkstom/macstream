@@ -18,7 +18,7 @@ func TestOfflineRecordingAndHealthViews(t *testing.T) {
 	}}}}}
 	v := recordingViewer{event: &tse.Event{Captures: []tse.Capture{c}, Health: []tse.HealthReport{r}}, selected: -1}
 	first := v.page(0, -1, -1)
-	if len(first.Flags) != 1 || first.Tick != 100 || first.Rows[0].ECU != 449 {
+	if first.SnapshotNumber != 1 || len(first.Flags) != 1 || first.Tick != 100 || first.Rows[0].ECU != 449 {
 		t.Fatalf("capture: %+v", first)
 	}
 	if next := v.page(0, 1, -1); next.Tick != 110 || next.Flags != nil {

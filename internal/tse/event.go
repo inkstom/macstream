@@ -27,6 +27,7 @@ type Selector struct {
 }
 
 type Capture struct {
+	Time           [8]uint16     `json:"time_words"`
 	Test           *RecordedTest `json:"recorded_test,omitempty"`
 	Kind           string        `json:"kind"`
 	Index          int           `json:"capture_index"`
@@ -104,7 +105,7 @@ type module struct {
 	id      uint32
 	offsets map[string]int
 }
-type limits struct{ samples, signals, systems int }
+type limits struct{ samples, signals, systems, text int }
 
 // Read loads a single local event without accepting an unbounded stream.
 func Read(r io.Reader) (*Event, error) {
@@ -221,7 +222,7 @@ func Parse(data []byte) (event *Event, err error) {
 					} else {
 						capture.Index = i
 						s := System{ECU: m.id}
-						r.metadata()
+						capture.Time = r.metadata()
 						s.readBuffers(&r, &budget)
 						r.long()
 						capture.Flags = r.markers()
@@ -248,11 +249,11 @@ func Parse(data []byte) (event *Event, err error) {
 	return event, nil
 }
 
-func (c *cursor) metadata() {
-	c.text()
-	check(c.word() == 16, "invalid recording time")
-	c.take(16)
-	c.text()
+func (c *cursor) metadata() [8]uint16 {
+	c.skipTexts(1)
+	stamp := c.timestamp()
+	c.skipTexts(1)
+	return stamp
 }
 func (c *cursor) markers() []Marker {
 	var flags []Marker
@@ -294,7 +295,7 @@ func (c *cursor) group(s *System) {
 func (c *cursor) dual(index int, b *limits) Capture {
 	a := Capture{Kind: "DualData", Index: index}
 	c.word()
-	c.metadata()
+	a.Time = c.metadata()
 	c.long()
 	a.Flags = c.markers()
 	c.take(88 * int(c.word()))

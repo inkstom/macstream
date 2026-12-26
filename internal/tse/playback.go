@@ -31,6 +31,7 @@ type Playback struct {
 
 type Frame struct {
 	Index, Count int
+	ElapsedMS    int64
 	Tick         uint32
 	DelayMS      int64
 	Rows         []Reading
@@ -38,12 +39,12 @@ type Frame struct {
 }
 
 type Reading struct {
-	System  int
-	ECU     uint32
-	Ordinal int
-	Item    uint16
-	Label   string
-	Sample  *Sample
+	System      int
+	ECU         uint32
+	Ordinal     int
+	Item        uint16
+	Label, Unit string
+	Sample      *Sample
 }
 
 // NewPlayback joins systems by packet time. Every sampled definition from a
@@ -112,6 +113,7 @@ func (p *Playback) Seek(index, flag int) (Frame, error) {
 	}
 	f.Index = index
 	f.Tick = p.origin + uint32(target.ms)
+	f.ElapsedMS = target.ms - p.timeline[0].ms
 	if index+1 < f.Count {
 		f.DelayMS = p.timeline[index+1].ms - p.timeline[index].ms
 	}
@@ -124,7 +126,7 @@ func (p *Playback) Seek(index, flag int) (Frame, error) {
 		}
 		for j := range s.Signals {
 			sig := &s.Signals[j]
-			row := Reading{System: i, ECU: s.ECU, Ordinal: sig.Ordinal, Item: sig.Item, Label: sig.Label}
+			row := Reading{System: i, ECU: s.ECU, Ordinal: sig.Ordinal, Item: sig.Item, Label: sig.Label, Unit: sig.Unit}
 			if k := p.positions[i]; k >= 0 && k < len(sig.Samples) {
 				row.Sample = &sig.Samples[k]
 			}

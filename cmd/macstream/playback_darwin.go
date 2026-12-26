@@ -24,11 +24,12 @@ type recordingViewer struct {
 
 type recordingPage struct {
 	tse.Frame
-	Report  []reportLine `json:",omitempty"`
-	Summary string       `json:",omitempty"`
-	Titles  []string     `json:",omitempty"`
-	Flags   []string     `json:",omitempty"`
-	Error   string       `json:",omitempty"`
+	SnapshotNumber int          `json:",omitempty"`
+	Report         []reportLine `json:",omitempty"`
+	Summary        string       `json:",omitempty"`
+	Titles         []string     `json:",omitempty"`
+	Flags          []string     `json:",omitempty"`
+	Error          string       `json:",omitempty"`
 }
 
 func recordingJSON(page recordingPage) *C.char {
@@ -100,6 +101,7 @@ func (v *recordingViewer) page(capture, index, flag int) recordingPage {
 	if err != nil {
 		return recordingPage{Error: err.Error()}
 	}
+	page.SnapshotNumber = v.event.Captures[capture].Index + 1
 	page.Frame = f
 	return page
 }
@@ -117,6 +119,35 @@ func macstream_recording_open(path *C.char, handle *C.uintptr_t) *C.char {
 func macstream_recording_page(handle C.uintptr_t, capture, index, flag C.int) *C.char {
 	v := cgo.Handle(handle).Value().(*recordingViewer)
 	return recordingJSON(v.page(int(capture), int(index), int(flag)))
+}
+
+//export macstream_recording_trace
+func macstream_recording_trace(handle C.uintptr_t, system, ordinal C.int) *C.char {
+	v := cgo.Handle(handle).Value().(*recordingViewer)
+	data, _ := json.Marshal(v.playback.Trace(int(system), int(ordinal)))
+	return C.CString(string(data))
+}
+
+//export macstream_recording_seek
+func macstream_recording_seek(handle C.uintptr_t, ms C.int) C.int {
+	v := cgo.Handle(handle).Value().(*recordingViewer)
+	return C.int(v.playback.IndexAt(int64(ms)))
+}
+
+//export macstream_recording_snapshot
+func macstream_recording_snapshot(handle C.uintptr_t, system C.int, selection *C.char, problem **C.char) *C.char {
+	v := cgo.Handle(handle).Value().(*recordingViewer)
+	var ordinals []int
+	if err := json.Unmarshal([]byte(C.GoString(selection)), &ordinals); err != nil {
+		*problem = C.CString("Invalid selection.")
+		return nil
+	}
+	data, err := v.playback.Snapshot(int(system), ordinals)
+	if err != nil {
+		*problem = C.CString(err.Error())
+		return nil
+	}
+	return C.CString(data)
 }
 
 //export macstream_recording_close

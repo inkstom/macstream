@@ -30,6 +30,16 @@ In **Saved Data → Open .tse…**, select an event and choose a capture. **Play
 
 Playback uses an in-memory event and independent cursors. Closing the viewer releases them. The original event, current vehicle profile and Saved Data library stay unchanged.
 
+### Recorded values, graphs and snapshots
+
+**Display** uses the recorded scale or state vocabulary. The signal's unit stays alongside the display and raw data. For kind 0 the viewer shows the six-place snapshot value. A dash indicates an unsupported format or a missing sample. The stored text for a valid empty byte sequence can be blank. The JSON export keeps display text, the reason for a missing value, snapshot text and raw samples separate.
+
+Select a numeric row to graph it. Click or drag on the plot to seek. The horizontal axis starts at the first packet in the capture. A system that starts later leaves a gap. The graph uses converted values for kinds 0–2, binary32 for kind 28 and raw counts for other scalar formats. A nonfinite or out-of-range floating-point series has no graph. Large series keep the first, lowest, highest and last sample in each horizontal bucket. The cursor still uses the complete packet timeline.
+
+Select one or more rows from one ECU and choose **Export Snapshot…**. The UTF-8 table uses tabs, CRLF, signal names, units and a first-column clock. Each packet is one row. Kinds 0–2 support zero through six decimal places for numeric export. Kind 28 uses its floating-point text. Selection order follows the table. Files with multiple ECU clocks require separate exports. The title uses a US-style date and a 24-hour time from the eight recorded time words when they form a valid date. Missing dates stay blank. Actual Windows locale behavior and native packet grouping still need comparison.
+
+Static inspection of CommandAPI.dll (SHA-256 `43913a3baeef678b70dd3f7a533575824d9d88e2acb61acb23702983e5b337f3`) located ConvertData at 0x10005F70 and the state path through 0x100CADC7 and 0x100CA772. The local map supplies the conversion rules and independent numeric results. Display support covers kinds 1, 2, 3, 4, 6, 13, 20, 22, 24, 25, 28, 31 and 32. Items 337 and 10000 remain outside this display path.
+
 ### Health Checks
 
 Choose a visit from the same menu to review its stored results. **List 1** and **List 2** preserve the two separate report lists. **Codes 1** and **Codes 2** are separate collections within one ECU. Their relationship to the Enhanced and Generic tabs still needs verification. A repeated code stays with the ECU and source that reported it. **Unmatched ECU** indicates a category missing from the event directory. The optional catalog lookup leaves that category unresolved.
@@ -53,7 +63,7 @@ go run ./cmd/macstream-tse "/path/to/event.tse" |
   python3 script/techstream-recordings.py "/path/to/Techstream-18.00.008-map.zip"
 ```
 
-The command writes JSON to standard output. It reads an existing event without opening a diagnostic session. It does not alter the event or put a copy into Saved Data. The selector and module names describe the recording only. Raw values are separate from engineering units. Non-UTF-8 labels may lose characters. Catalog resolution requires a completed selector and an unambiguous region. Item 8500 can use three recorded references to find candidate fields in section 62. The Tundra example resolves to Engine row 39. Localized group aliases and conversion to display text still need work.
+The command writes JSON to standard output. It reads an existing event without opening a diagnostic session. It does not alter the event or put a copy into Saved Data. The selector and module names describe the recording only. Raw values are separate from engineering units. Non-UTF-8 labels may lose characters. Catalog resolution requires a completed selector and an unambiguous region. Item 8500 can use three recorded references to find candidate fields in section 62. The Tundra example resolves to Engine row 39. Localized group aliases and unverified display kinds still need work.
 
 ## Verification
 
@@ -66,6 +76,8 @@ The optional test checks the local 84-event corpus. No vendor data is bundled. I
 
 | Source in the map | Result | Limit |
 | --- | --- | --- |
+| `numeric-conversion-checks.csv`, `special-conversion-checks.csv`, saved display events | 432 standard scales, 72 light-sensor checks and seven synthetic events covering labels, thresholds, numeric formats and byte ordering. | Remaining special converters, local encodings and genuine events need verification. |
+| `synthetic-snapshot-graph.json`, `synthetic-snapshot-table.txt` | Exact byte comparison, plus a two-column saved decimal export. | Single-system packet export. Native grouping and date localization remain open. |
 | `stored-event-files.md`, `drive-recorder.md` | Directory revisions 0x102A–0x102C. The corpus yielded 97 Data List and six Drive Recorder captures. | Counts alone do not verify every sample. |
 | `dual-data-list.md`, `tundra-dual-import-expected.json` | 20 dual captures. Compared every expected field on the Tundra HEV example, including two captures, four system positions, 12 definitions and 36 samples. | The selector, category, item and group index refer to this catalog version. |
 | `saved-active-test-recordings.md`, `active-test-dual-recordings.md` | 13 single and three dual captures. Checked historical ownership, selection adjustment, 18 signal definitions and 54 raw values and times on the dual example. | Details inside grouped test parameters are skipped. There is no path here to issue commands. |
@@ -85,7 +97,7 @@ Numbers refer to the map's English contents entries unless marked JP. The last c
 | 27–29, 90–98, JP 32 | Updates, registration and protected key functions | Keep vendor licensing and security functions outside the implementation. Track update information separately. |
 | 33–36 | Vehicle connection, ECU menu and live tabs in the profile worker | Compare regional selectors, VIM behavior, capability caching and module order. |
 | 37–40, 78, 82–85, 87–88 | Generic diagnostics, fault states, storage and freeze frames | Compare per-module histories and permanent faults. No live clearing. |
-| 41–49 | Lists, dual lists, capture, triggers, save and graphing | Saved Data playback and flag seeks tested on synthetic files. Compare visibility, editing, graph scaling and live recording. |
+| 41–49 | Lists, dual lists, capture, triggers, save and graphing | Playback, graph seeking, flags and snapshot text tested on synthetic files. Compare visibility, graph preferences, triggers and live recording. |
 | 50–53, 55–56 | Fuel, recorded tests, monitors, utilities and customization | Compare supported menus and simulated replies per profile. A historical recording cannot verify control. |
 | 57–65 | History, charging, recorder, Health Check, timestamps, calibration, CAN, communication faults and predictive codes | Decode each remaining event section independently. Compare saved reports to their referenced ECU and field rows. |
 | 67–76 | Stored data, tree, management, merge, export, playback, compare, edit and append | Verify packet playback, units, duplicate labels, report comparison and edited file round trips. |

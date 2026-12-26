@@ -8,12 +8,84 @@ static NSDictionary *RecordingPage(char *json) {
     return [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
 }
 
+@interface RecordingPlot : NSView
+@property NSDictionary *trace;
+@property NSString *caption;
+@property double elapsed;
+@property (copy) void (^seek)(int);
+@end
+
+@implementation RecordingPlot
+- (NSRect)plotArea {
+    return NSMakeRect(92, 19, NSWidth(self.bounds) - 105, NSHeight(self.bounds) - 46);
+}
+
+- (void)moveToEvent:(NSEvent *)event {
+    NSRect area = self.plotArea;
+    NSPoint pt = [self convertPoint:event.locationInWindow fromView:nil];
+    double fraction = (pt.x - NSMinX(area)) / MAX(1, NSWidth(area));
+    if (self.trace && self.seek) self.seek((int)llround(MIN(1, MAX(0, fraction)) * [self.trace[@"DurationMS"] doubleValue]));
+}
+- (void)mouseDown:(NSEvent *)event { [self moveToEvent:event]; }
+- (void)mouseDragged:(NSEvent *)event { [self moveToEvent:event]; }
+
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    NSRect area = self.plotArea;
+    NSDictionary *axis = @{NSFontAttributeName: [NSFont monospacedDigitSystemFontOfSize:11 weight:NSFontWeightRegular],
+                           NSForegroundColorAttributeName: NSColor.secondaryLabelColor};
+    NSArray *points = self.trace[@"Points"];
+    if (![points isKindOfClass:NSArray.class] || !points.count) {
+        [@"Select a signal with numeric samples to graph its recording." drawAtPoint:NSMakePoint(0, NSMidY(area)) withAttributes:axis];
+        return;
+    }
+    NSString *title = [NSString stringWithFormat:@"%@    ·    %@", self.caption, self.trace[@"Basis"]];
+    [title drawInRect:NSMakeRect(0, NSHeight(self.bounds)-18, NSWidth(self.bounds), 18)
+       withAttributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold],
+                        NSForegroundColorAttributeName: NSColor.labelColor}];
+    double low = DBL_MAX, high = -DBL_MAX, duration = [self.trace[@"DurationMS"] doubleValue];
+    for (NSArray *point in points) {
+        low = MIN(low, [point[1] doubleValue]);
+        high = MAX(high, [point[1] doubleValue]);
+    }
+    if (low == high) { low -= 1; high += 1; }
+    for (int i = 0; i <= 2; i++) {
+        CGFloat y = NSMinY(area) + NSHeight(area) * i / 2;
+        [NSColor.separatorColor setStroke];
+        [NSBezierPath strokeLineFromPoint:NSMakePoint(NSMinX(area), y) toPoint:NSMakePoint(NSMaxX(area), y)];
+        NSString *value = [NSString stringWithFormat:@"%.6g", low + (high-low) * i / 2];
+        [value drawAtPoint:NSMakePoint(0, y-7) withAttributes:axis];
+    }
+    [@"0 ms" drawAtPoint:NSMakePoint(NSMinX(area), 0) withAttributes:axis];
+    NSString *end = [NSString stringWithFormat:@"%.0f ms", duration];
+    [end drawAtPoint:NSMakePoint(NSMaxX(area)-[end sizeWithAttributes:axis].width, 0) withAttributes:axis];
+    double scale = NSWidth(area) / MAX(1, duration);
+    NSBezierPath *line = [NSBezierPath bezierPath];
+    line.lineWidth = 1.75;
+    [NSColor.controlAccentColor set];
+    for (NSArray *point in points) {
+        NSPoint pt = NSMakePoint(NSMinX(area) + scale * [point[0] doubleValue],
+                                 NSMinY(area) + NSHeight(area) * ([point[1] doubleValue]-low)/(high-low));
+        if (line.empty) [line moveToPoint:pt]; else [line lineToPoint:pt];
+        if (points.count <= 50) [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(pt.x-2.5, pt.y-2.5, 5, 5)] fill];
+    }
+    [line stroke];
+    if (self.elapsed >= 0 && self.elapsed <= duration) {
+        CGFloat x = NSMinX(area) + scale * self.elapsed;
+        [NSColor.labelColor setStroke];
+        [NSBezierPath strokeLineFromPoint:NSMakePoint(x, NSMinY(area)-3) toPoint:NSMakePoint(x, NSMaxY(area)+3)];
+    }
+}
+@end
+
 // The sheet owns one Go recording. No adapters or saved sessions are opened here.
-@interface RecordingSheet : NSObject <NSTableViewDataSource>
+@interface RecordingSheet : NSObject <NSTableViewDataSource, NSTableViewDelegate>
 @property uintptr_t handle;
 @property NSWindow *window;
 @property NSPopUpButton *captures, *flags;
 @property NSButton *back, *play, *next;
+@property NSButton *snapshot;
+@property NSInteger snapshotNumber;
 @property NSTextField *position;
 @property NSSlider *slider;
 @property NSTableView *table;
@@ -21,11 +93,13 @@ static NSDictionary *RecordingPage(char *json) {
 @property NSTimer *timer;
 @property NSInteger delay;
 @property BOOL report;
+@property RecordingPlot *plot;
+@property BOOL updating;
 @end
 
 @implementation RecordingSheet
 - (void)show:(NSArray<NSString *> *)titles file:(NSString *)file parent:(NSWindow *)parent {
-    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 800, 454)
+    self.window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 810, 504)
         styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
     NSTextField *title = [NSTextField labelWithString:[@"Offline review   ·   " stringByAppendingString:file]];
     title.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
@@ -46,12 +120,17 @@ static NSDictionary *RecordingPage(char *json) {
     self.flags.action = @selector(selectFlag:);
     [self.flags.widthAnchor constraintEqualToConstant:230].active = YES;
     [self.captures setContentHuggingPriority:NSLayoutPriorityDefaultLow forOrientation:NSLayoutConstraintOrientationHorizontal];
-    NSStackView *choices = [NSStackView stackViewWithViews:@[self.captures, self.flags]];
+    self.snapshot = [NSButton buttonWithTitle:@"Export Snapshot…" target:self action:@selector(exportSnapshot:)];
+    self.snapshot.toolTip = @"Select one or more numeric rows from a single ECU to export all their packets.";
+    NSStackView *choices = [NSStackView stackViewWithViews:@[self.captures, self.flags, self.snapshot]];
 
     self.table = [NSTableView new];
     self.table.accessibilityLabel = @"Recorded signals";
     self.table.dataSource = self;
+    self.table.delegate = self;
     self.table.usesAlternatingRowBackgroundColors = YES;
+    self.table.style = NSTableViewStylePlain;
+    self.table.intercellSpacing = NSMakeSize(5, 2);
     self.table.rowHeight = 24;
     self.table.columnAutoresizingStyle = NSTableViewUniformColumnAutoresizingStyle;
     NSScrollView *scroll = [NSScrollView new];
@@ -74,7 +153,17 @@ static NSDictionary *RecordingPage(char *json) {
     NSButton *done = [NSButton buttonWithTitle:@"Done" target:self action:@selector(close:)];
     done.keyEquivalent = @"\e";
     NSStackView *controls = [NSStackView stackViewWithViews:@[self.back, self.play, self.next, self.slider, done]];
-    NSStackView *stack = [NSStackView stackViewWithViews:@[title, choices, scroll, self.position, controls]];
+    self.plot = [RecordingPlot new];
+    self.plot.toolTip = @"Select a signal above. Click or drag on its graph to seek.";
+    [self.plot.heightAnchor constraintEqualToConstant:136].active = YES;
+    __weak RecordingSheet *weakSelf = self;
+    self.plot.seek = ^(int ms) {
+        RecordingSheet *viewer = weakSelf;
+        if (!viewer.handle || viewer.report) return;
+        [viewer pause];
+        [viewer displayIndex:macstream_recording_seek(viewer.handle, ms) flag:-1];
+    };
+    NSStackView *stack = [NSStackView stackViewWithViews:@[title, choices, scroll, self.plot, self.position, controls]];
     stack.orientation = NSUserInterfaceLayoutOrientationVertical;
     stack.alignment = NSLayoutAttributeLeading;
     stack.spacing = 12;
@@ -112,14 +201,17 @@ static NSDictionary *RecordingPage(char *json) {
     [self.table reloadData];
     for (NSTableColumn *column in self.table.tableColumns.copy) [self.table removeTableColumn:column];
     self.report = report;
+    self.plot.hidden = report;
+    self.snapshot.hidden = report;
+    self.table.allowsMultipleSelection = !report;
     self.table.accessibilityLabel = report ? @"Saved Health Check" : @"Recorded signals";
     self.flags.hidden = self.slider.hidden = self.back.hidden = self.next.hidden = self.play.hidden = report;
     NSArray *specs = report ?
         @[@[@"ECU", @"ECU", @52], @[@"Source", @"Source", @116], @[@"Code", @"Code", @68],
           @[@"Label", @"Description", @182], @[@"Detail", @"Detail", @136], @[@"Value", @"Value", @86]] :
-        @[@[@"ECU", @"ECU", @82], @[@"Ordinal", @"Row", @44], @[@"Item", @"Item", @54],
-          @[@"Label", @"Recorded signal", @175], @[@"Packet", @"Packet", @60],
-          @[@"Tick", @"Tick (ms)", @96], @[@"Raw", @"Raw value", @105], @[@"Source", @"Bytes", @90]];
+        @[@[@"ECU", @"ECU", @65], @[@"Item", @"Item", @50],
+          @[@"Label", @"Recorded signal", @154], @[@"Display", @"Display", @90], @[@"Unit", @"Unit", @48],
+          @[@"Packet", @"Packet", @54], @[@"Tick", @"Tick (ms)", @80], @[@"Raw", @"Raw", @72], @[@"Source", @"Bytes", @66]];
     for (NSArray *spec in specs) {
         NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:spec[0]];
         column.title = spec[1];
@@ -134,23 +226,92 @@ static NSDictionary *RecordingPage(char *json) {
     NSString *key = column.identifier;
     if (self.report) return row[key];
     if ([key isEqual:@"ECU"]) return [NSString stringWithFormat:@"%d · %04d", [row[@"System"] intValue] + 1, [row[key] intValue]];
-    if ([key isEqual:@"Ordinal"]) return @([row[key] intValue] + 1);
+    if ([key isEqual:@"Item"]) return [row[key] stringValue];
     if (row[key]) return row[key];
     NSDictionary *sample = row[@"Sample"];
     if (![sample isKindOfClass:NSDictionary.class]) return @"—";
+    if ([key isEqual:@"Display"]) {
+        id text = sample[@"display_text"];
+        if ([text isKindOfClass:NSString.class]) return text;
+        return sample[@"snapshot_value"] ?: @"—";
+    }
     if ([key isEqual:@"Packet"]) return sample[@"packet_index"];
-    if ([key isEqual:@"Tick"]) return sample[@"tick"];
+    if ([key isEqual:@"Tick"]) return [sample[@"tick"] stringValue];
     if ([key isEqual:@"Source"]) return sample[@"source_bytes"];
-    return sample[@"status"] ?: sample[@"raw"];
+    return sample[@"status"] ?: [sample[@"raw"] stringValue];
+}
+
+- (void)updateTrace {
+    NSInteger index = self.table.selectedRow;
+    self.snapshot.enabled = !self.report && index >= 0 && index < self.rows.count;
+    self.plot.trace = nil;
+    if (!self.report && index >= 0 && index < self.rows.count) {
+        NSDictionary *row = self.rows[index];
+        self.plot.trace = RecordingPage(macstream_recording_trace(self.handle, [row[@"System"] intValue], [row[@"Ordinal"] intValue]));
+        self.plot.caption = [NSString stringWithFormat:@"ECU %04d    ·    Row %d    ·    %@", [row[@"ECU"] intValue],
+                             [row[@"Ordinal"] intValue] + 1, row[@"Label"]];
+    }
+    self.plot.needsDisplay = YES;
+}
+
+- (void)tableViewSelectionDidChange:(NSNotification *)notification {
+    if (!self.updating && !self.report) [self updateTrace];
+}
+
+- (void)exportSnapshot:(id)sender {
+    [self pause];
+    if (self.report || !self.table.numberOfSelectedRows) return;
+    NSArray *rows = [self.rows objectsAtIndexes:self.table.selectedRowIndexes];
+    NSArray *systems = [rows valueForKey:@"System"];
+    char *problem = NULL, *data = NULL;
+    if ([NSSet setWithArray:systems].count == 1) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:[rows valueForKey:@"Ordinal"] options:0 error:NULL];
+        NSString *selection = [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding];
+        data = macstream_recording_snapshot(self.handle, [systems.firstObject intValue], (char *)selection.UTF8String, &problem);
+    }
+    if (!data) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Couldn’t export this selection";
+        alert.informativeText = problem ? [NSString stringWithUTF8String:problem] : @"Choose rows from a single ECU. Each ECU has its own packet clock.";
+        free(problem);
+        [alert beginSheetModalForWindow:self.window completionHandler:nil];
+        return;
+    }
+    NSData *text = [NSData dataWithBytesNoCopy:data length:strlen(data) freeWhenDone:YES];
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.allowedContentTypes = @[UTTypePlainText];
+    panel.message = @"Save the selected signals as tab-delimited text, one row per packet.";
+    panel.nameFieldStringValue = [NSString stringWithFormat:@"Snapshot %ld ECU %04d.txt",
+        (long)self.snapshotNumber, [rows.firstObject[@"ECU"] intValue]];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse response) {
+        if (response != NSModalResponseOK) return;
+        NSError *error = nil;
+        if (![text writeToURL:panel.URL options:NSDataWritingAtomic error:&error]) {
+            [[NSAlert alertWithError:error] beginSheetModalForWindow:self.window completionHandler:nil];
+        }
+    }];
 }
 
 - (void)displayIndex:(NSInteger)index flag:(NSInteger)flag {
     NSDictionary *page = RecordingPage(macstream_recording_page(self.handle, (int)self.captures.indexOfSelectedItem, (int)index, (int)flag));
     NSInteger count = [page[@"Count"] integerValue], selected = [page[@"Index"] integerValue];
+    self.updating = YES;
+    NSIndexSet *previous = self.table.selectedRowIndexes;
     [self configureTable:page[@"Summary"] != nil];
     id rows = self.report ? page[@"Report"] : page[@"Rows"];
     self.rows = [rows isKindOfClass:NSArray.class] ? rows : @[];
     [self.table reloadData];
+    if (!self.report && self.rows.count) {
+        NSIndexSet *selection = index < 0 ? [NSIndexSet indexSetWithIndex:0] : previous;
+        if (selection.count && selection.lastIndex < self.rows.count && ![self.table.selectedRowIndexes isEqual:selection]) {
+            [self.table selectRowIndexes:selection byExtendingSelection:NO];
+        }
+    }
+    self.updating = NO;
+    self.plot.elapsed = [page[@"ElapsedMS"] doubleValue];
+    self.snapshotNumber = [page[@"SnapshotNumber"] integerValue];
+    if (index < 0) [self updateTrace];
+    self.plot.needsDisplay = YES;
     if (self.report) {
         self.position.stringValue = page[@"Summary"];
         return;

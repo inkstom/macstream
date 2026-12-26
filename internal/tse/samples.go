@@ -6,6 +6,8 @@ import (
 )
 
 type Signal struct {
+	Scale      Scale `json:"scale"`
+	labels     map[int32]string
 	Revision   uint16   `json:"definition_revision"`
 	Ordinal    int      `json:"ordinal"`
 	Item       uint16   `json:"item_id"`
@@ -22,12 +24,15 @@ type Signal struct {
 }
 
 type Sample struct {
-	Packet  int    `json:"packet_index"`
-	Tick    uint32 `json:"tick"`
-	Elapsed uint32 `json:"elapsed_ms"`
-	Source  string `json:"source_bytes"`
-	Raw     *int32 `json:"raw"`
-	Status  string `json:"status,omitempty"`
+	Display  *string `json:"display_text"`
+	Reason   string  `json:"display_status,omitempty"`
+	Snapshot string  `json:"snapshot_value,omitempty"`
+	Packet   int     `json:"packet_index"`
+	Tick     uint32  `json:"tick"`
+	Elapsed  uint32  `json:"elapsed_ms"`
+	Source   string  `json:"source_bytes"`
+	Raw      *int32  `json:"raw"`
+	Status   string  `json:"status,omitempty"`
 }
 
 func (s *System) readBuffers(c *cursor, b *limits) {
@@ -74,12 +79,7 @@ func (s *System) readBuffers(c *cursor, b *limits) {
 		d.text()
 		sig.Unit = d.text()
 		sig.Kind = d.word()
-		d.take(25) // reserved, sign, scaling, precision and display limits
-		for range d.long() {
-			d.long()
-			d.text()
-			d.take(8)
-		}
+		sig.readScale(&d)
 		if rev >= 2 {
 			var key uint32
 			if rev == 2 {
@@ -154,6 +154,11 @@ func (s *System) readBuffers(c *cursor, b *limits) {
 			if f, ok := frames[sig.Frame]; ok {
 				x := Sample{Packet: i, Tick: tick, Elapsed: tick - first}
 				x.decode(sig, packet[f.start:f.start+f.size], standards[uint32(sig.Item)])
+				x.format(sig)
+				if x.Display != nil {
+					b.text += len(*x.Display)
+					check(b.text <= MaxSize, "display text exceeds 64 MiB")
+				}
 				sig.Samples = append(sig.Samples, x)
 			}
 		}
