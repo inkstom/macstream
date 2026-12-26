@@ -14,6 +14,8 @@ import (
 const MaxSize = 64 << 20
 
 type Event struct {
+	Type       uint32             `json:"event_type"`
+	Faults     []FaultReport      `json:"fault_reports,omitempty"`
 	CAN        []CANReport        `json:"can_bus,omitempty"`
 	Operations []OperationHistory `json:"operation_history,omitempty"`
 	TimeStamps []TimeStamp        `json:"time_stamps,omitempty"`
@@ -25,7 +27,7 @@ type Event struct {
 }
 
 func (e *Event) HasContent() bool {
-	return len(e.Captures)+len(e.Health)+len(e.TimeStamps)+len(e.CAN)+len(e.Operations) > 0
+	return len(e.Captures)+len(e.Health)+len(e.TimeStamps)+len(e.CAN)+len(e.Operations)+len(e.Faults) > 0
 }
 
 type Selector struct {
@@ -139,7 +141,7 @@ func Parse(data []byte) (event *Event, err error) {
 	c := cursor(data)
 	h := c.take(26)
 	check(string(h[:8]) == "\x9aS\xdb\x12TSE\x00", "invalid signature")
-	event = &Event{Revision: binary.LittleEndian.Uint16(h[12:]), Captures: []Capture{}}
+	event = &Event{Type: binary.LittleEndian.Uint32(h[8:]), Revision: binary.LittleEndian.Uint16(h[12:]), Captures: []Capture{}}
 	trailing := map[uint16]string{0x102a: "MktMonRam ErrRep", 0x102b: "MktMonRam TMRRep ErrRep", 0x102c: "MktMonRam MktMonRamSSR TMRRep ErrRep"}[event.Revision]
 	check(trailing != "", "unsupported directory revision")
 	c.text()
@@ -218,6 +220,9 @@ func Parse(data []byte) (event *Event, err error) {
 		version   uint16
 		id        uint32
 	}{
+		{"DTCMon", "DTCP5", 0, 4, 0x100c, 0xffffff06},
+		{"DTCP5", "ATest", 3, 8, 0x1027, 0xffffff26},
+		{"PreFFD", "OpeInope", 4, 0x40, 0x1027, 0xffffff31},
 		{"OpeHis", "ROB", 1, 1, 0x1004, 0xffffff13},
 		{"DataList", "DTCMon", 0, 0x10, 0x1021, 0xffffff05},
 		{"DrvRec", "SysChk", 0, 8, 0x1021, 0xffffff08},
@@ -238,6 +243,10 @@ func Parse(data []byte) (event *Event, err error) {
 				}
 				r.header(kind.id, kind.version)
 				for i := range int(r.word()) {
+					if kind.name == "DTCMon" || kind.name == "DTCP5" || kind.name == "PreFFD" {
+						event.Faults = append(event.Faults, r.faultReport(kind.name, event.Type, m.id, j, i))
+						continue
+					}
 					if kind.name == "OpeHis" {
 						event.Operations = append(event.Operations, r.operationHistory(m.id, j, i))
 						continue

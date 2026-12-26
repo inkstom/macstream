@@ -214,7 +214,23 @@ static NSDictionary *RecordingPage(char *json) {
         @[@[@"ECU", @"ECU", @65], @[@"Item", @"Item", @50],
           @[@"Label", @"Recorded signal", @154], @[@"Display", @"Display", @90], @[@"Unit", @"Unit", @48],
           @[@"Packet", @"Packet", @54], @[@"Tick", @"Tick (ms)", @80], @[@"Raw", @"Raw", @72], @[@"Source", @"Bytes", @66]];
-    if ([layout isEqual:@"communication"]) {
+    if ([layout isEqual:@"enhanced5"]) {
+        specs = @[@[@"Code", @"DTC", @90], @[@"Label", @"Description", @168], @[@"Detail", @"Detail", @152],
+                  @[@"Status1", @"Confirmed", @88], @[@"Status2", @"Pending", @74],
+                  @[@"Status3", @"Test failed", @88], @[@"Value", @"Count", @48]];
+    } else if ([layout isEqual:@"enhanced4"]) {
+        specs = @[@[@"Code", @"DTC", @90], @[@"Label", @"Description", @222], @[@"Detail", @"Memo", @168],
+                  @[@"Status1", @"Current", @96], @[@"Status2", @"History", @96]];
+    } else if ([layout isEqual:@"generic4"]) {
+        specs = @[@[@"Code", @"DTC", @90], @[@"Label", @"Description", @186], @[@"Detail", @"Memo", @144],
+                  @[@"Status1", @"Current", @86], @[@"Status2", @"Pending", @86], @[@"Status3", @"Permanent", @98]];
+    } else if ([layout isEqual:@"freeze"]) {
+        specs = @[@[@"Code", @"DTC", @84], @[@"Label", @"Field", @176], @[@"Source", @"Sample", @74],
+                  @[@"Detail", @"Stored text", @184], @[@"Value", @"Raw", @94], @[@"Unit", @"Unit", @78]];
+    } else if ([layout isEqual:@"faultDetails"]) {
+        specs = @[@[@"Source", @"Source", @130], @[@"Code", @"DTC", @90], @[@"Label", @"Saved label", @168],
+                  @[@"Detail", @"Detail", @170], @[@"Value", @"Raw", @126]];
+    } else if ([layout isEqual:@"communication"]) {
         specs = @[@[@"Source", @"Reporting system", @190], @[@"Code", @"DTC", @94],
                   @[@"Label", @"Description", @430]];
     } else if ([layout isEqual:@"bus"]) {
@@ -326,11 +342,11 @@ static NSDictionary *RecordingPage(char *json) {
     if (index < 0) [self updateTrace];
     self.plot.needsDisplay = YES;
     if (self.report) {
+        NSArray *filters = page[@"Filters"];
+        self.flags.hidden = filters.count == 0;
         if (index < 0) {
-            NSArray *filters = page[@"Filters"];
             [self.flags removeAllItems];
             self.flags.accessibilityLabel = @"Report filter";
-            self.flags.hidden = filters.count == 0;
             self.flags.enabled = filters.count > 1;
             if (filters.count) {
                 [self.flags addItemsWithTitles:filters];

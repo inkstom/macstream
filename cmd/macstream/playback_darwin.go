@@ -83,6 +83,10 @@ func openRecording(path string) (*recordingViewer, recordingPage) {
 		r := &event.Operations[i]
 		page.Titles = append(page.Titles, reportTitle("Operation History", r.Index, fmt.Sprintf("ECU %04d", r.ECU))+reportSuffix(r.Name))
 	}
+	for i := range event.Faults {
+		r := &event.Faults[i]
+		page.Titles = append(page.Titles, reportTitle(faultTitle(r.Kind), r.Index, fmt.Sprintf("ECU %04d", r.ECU))+reportSuffix(r.Name))
+	}
 	return &recordingViewer{event: event, selected: -1}, page
 }
 
@@ -108,6 +112,10 @@ func (v *recordingViewer) page(capture, index, flag int) recordingPage {
 		i -= 2 * len(v.event.CAN)
 		if i < len(v.event.Operations) {
 			return operationPage(&v.event.Operations[i], flag)
+		}
+		i -= len(v.event.Operations)
+		if i < len(v.event.Faults) {
+			return faultPage(&v.event.Faults[i], flag)
 		}
 	}
 	if capture < 0 || capture >= len(v.event.Captures) {

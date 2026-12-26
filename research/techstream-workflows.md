@@ -76,6 +76,24 @@ python3 script/techstream-recordings.py "/path/to/Techstream-18.00.008-map.zip" 
 
 Each module lists operation factors and communication code candidates from its own catalog file. These definitions do not establish vehicle fitment, an operation occurrence or a fault. Empty display IDs remain empty.
 
+### Trouble codes and freeze frames
+
+Each recording menu entry identifies the report kind, its position within that ECU and the ECU number. A report with no ordinary faults may still hold permanent codes, descriptors or summary data. Choose **Report details** to review stored occurrences, raw type and status values, permanent-code samples and additional lists. The CLI keeps the nested records in `fault_reports`. Report time is the saved clock.
+
+- **Phase 4** keeps duplicate occurrences in file order. Enhanced shows Current and History from the first two stored status strings in the first collection. Generic uses strings one, three and four from the second collection for Current, Pending and Permanent. When only Generic has codes it opens first.
+- **Phase 5** groups the Enhanced grid by unsigned packed code within one report. Confirmed, Pending and Test failed use diagnostic-type masks 2, 4 and 1. Repeated occurrences contribute marks to the same row. Count gives the number of occurrences. Use the filter to inspect each one. Raw status bits remain independent of the marks. The additional saved code list has no verified Generic mapping in this reader.
+- **Predictive freeze frames** open separately even if an ordinary report has the same printed code. **All freeze frames** displays the occurrence and sample position, both starting at one, plus saved text, raw words and units. **Changed fields** keeps all samples of fields whose raw value or stored text differs within the same occurrence. A field with no samples displays “No sample”. A raw zero stays visible. The menu lists the first 1,000 occurrences individually. The full JSON retains variable fields, populated fixed slots, patterns and conversion metadata.
+
+The optional catalog step uses the selected profile and a unique module match. Phase 4 uses section 5 and an exact printed-code match. Phase 5 and predictive observations use section 65 and require both the printed and packed values. Candidates remain separate from recorded names. The synthetic standalone reports have no completed vehicle selector. Catalog tests use a separate synthetic association with the Tundra HEV profile.
+
+| Section | Verified layout in the local map | Remaining limits |
+| --- | --- | --- |
+| DTCMon to DTCP5 | 0xFFFFFF06, revision 0x100C. Event types 1 and 4 have different middle lists. | Other event types and earlier revisions need evidence. The 80-byte trailer is skipped. |
+| DTCP5 to ATest | 0xFFFFFF26, revision 0x1027. The reader keeps all 15 auxiliary collections, settings and summaries. | Some unnamed members of the fault header are skipped. The meaning of several auxiliary numbers remains unknown. |
+| PreFFD to OpeInope | 0xFFFFFF31, revision 0x1027. The predictive report has its own header and settings. | Timing, native graphs, detection position and conversion behavior need comparison with a real recording. |
+
+Static inspection of GTSFileController confirmed the legacy writer's revision at 0x1005F29D, the ordinary call to 0x100621B0 at 0x10063BE4 and the predictive writer's call to 0x10058340 at 0x10075D29. The fault writer calls the field serializer at 0x10058C80 for variable and fixed entries. The map supplies the status and grid behavior. MacStream never asks the vehicle for these reports or clears any codes during import.
+
 ### Command-line export
 
 Run from the repository root with Go 1.23 or newer. Keep output private. Recordings can contain personal labels and marker notes.
@@ -112,7 +130,8 @@ The optional test checks the local 84-event corpus. No vendor data is bundled. I
 | `saved-active-test-recordings.md`, `active-test-dual-recordings.md` | 13 single and three dual captures. Checked historical ownership, selection adjustment, 18 signal definitions and 54 raw values and times on the dual example. | Details inside grouped test parameters are skipped. There is no path here to issue commands. |
 | `saved-can-bus.md`, `communication-malfunction.md` | Four scans in two files. Checked repeated membership and both display forms of U010187. | No live CAN status or timing inference. |
 | `operation-history.md`, `synthetic-operation-history.tse` | Three reports on two ECUs, with twelve nested entries. Checked the Tundra HEV profile's 28 Main Body, 15 Smart Key and 10 Telematics factor definitions separately. | Occurrence-to-factor matching remains open. |
-| Event coverage | 72 of 84 synthetic files have at least one supported recording or report. 53 of those include signal recordings. | Eleven have no supported content yet. The directory example `synthetic-two-ecu.tse` has placeholder buffers and is rejected. These counts measure file coverage only. |
+| `legacy-fault-reports.md`, `diagnostic-codes-and-freeze-frames.md`, `trouble-code-columns.md`, `predictive-freeze-frames.md` | Six mixed and standalone files hold six legacy, 16 Phase 5 and three predictive reports. Checked 2,048 combinations of type bytes and prior marks against the documented masks. | Offline synthetic examples. No live status or vehicle fitment inference. |
+| Event coverage | 78 of 84 synthetic files have at least one supported recording or report. 53 of those include signal recordings. | Five have no supported content yet. The directory example `synthetic-two-ecu.tse` has placeholder buffers and is rejected. These counts measure file coverage only. |
 | `saved-health-checks.md`, `check_health_profile_import.py` | 16 reports in 15 events. Compared the two visits, Tundra ECU order, duplicate codes, two freeze-frame samples, both permanent descriptor widths and saved calibration results. | Synthetic data only. Catalog names require the optional database lookup. |
 
 The parser limits input to 64 MiB, 4,096 systems, 65,536 definitions and one million sample slots. It preserves packet order and calculates elapsed milliseconds per system with unsigned 32-bit rollover. A position in a capture and a definition ordinal distinguish duplicate names and IDs. First matching help entries win, even for sentinel IDs. The optional lookup keeps conflicting field candidates.

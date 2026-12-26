@@ -9,6 +9,7 @@ import (
 
 type reportLine struct {
 	ECU, Source, Code, Label, Detail, Value string
+	Status1, Status2, Status3, Unit         string
 }
 
 func healthPage(r tse.HealthReport) recordingPage {
@@ -77,7 +78,7 @@ func addFields(appendLine func(reportLine), ecu, code, source string, fields []t
 			appendLine(reportLine{ECU: ecu, Source: source, Code: code, Label: label})
 		}
 		for _, s := range field.Samples {
-			appendLine(reportLine{ecu, source, code, label, s.Text, strconv.FormatUint(uint64(s.Raw), 10)})
+			appendLine(reportLine{ECU: ecu, Source: source, Code: code, Label: label, Detail: s.Text, Value: strconv.FormatUint(uint64(s.Raw), 10)})
 		}
 	}
 }
@@ -89,6 +90,7 @@ func reportPage(summary string, render func(func(reportLine))) recordingPage {
 	omitted := false
 	appendLine := func(line reportLine) {
 		remaining -= len(line.ECU) + len(line.Source) + len(line.Code) + len(line.Label) + len(line.Detail) + len(line.Value)
+		remaining -= len(line.Status1) + len(line.Status2) + len(line.Status3) + len(line.Unit)
 		if remaining < 0 || len(page.Report) >= 10000 {
 			omitted = true
 			return

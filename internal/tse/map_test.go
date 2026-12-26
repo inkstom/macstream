@@ -40,6 +40,7 @@ func TestLocalMap(t *testing.T) {
 		}
 		return b
 	}
+	t.Run("FaultReports", func(t *testing.T) { checkFaultReports(t, read) })
 	t.Run("Definitions", func(t *testing.T) { checkDefinitions(t, path) })
 	t.Run("SavedHistory", func(t *testing.T) { checkHistoryMap(t, read) })
 	t.Run("TimeStamp", func(t *testing.T) { checkTimeStampMap(t, read) })
@@ -66,6 +67,9 @@ func TestLocalMap(t *testing.T) {
 			counts["CAN reports"] += len(event.CAN)
 			counts["operation reports"] += len(event.Operations)
 			counts["time stamps"] += len(event.TimeStamps)
+			for _, r := range event.Faults {
+				counts[r.Kind]++
+			}
 			if len(event.Health) > 0 {
 				counts["health events"]++
 				counts["reports"] += len(event.Health)
@@ -80,7 +84,8 @@ func TestLocalMap(t *testing.T) {
 			}
 		}
 		want := map[string]int{
-			"viewable": 72, "health events": 15, "reports": 16, "time stamps": 2,
+			"viewable": 78, "health events": 15, "reports": 16, "time stamps": 2,
+			"DTCMon": 6, "DTCP5": 16, "PreFFD": 3,
 			"CAN reports": 4, "operation reports": 3,
 			"decoded": 53, "no recordings": 30, "rejected": 1,
 			"DataList": 97, "DrvRec": 6, "DualData": 20, "ATest": 13, "ATestD": 3,
@@ -144,6 +149,9 @@ func TestLocalMap(t *testing.T) {
 
 		return output
 	}
+	t.Run("FaultCatalog", func(t *testing.T) {
+		checkFaultCatalog(t, annotate)
+	})
 	t.Run("Health", func(t *testing.T) {
 		report := func(name string) []HealthReport {
 			t.Helper()
@@ -184,7 +192,7 @@ func TestLocalMap(t *testing.T) {
 			}
 		}
 		fault := rows[0].Faults[0]
-		if fault.Code != "P1234" || fault.Fields[0].ID != 21 || !reflect.DeepEqual(fault.Fields[0].Samples, []FaultSample{{7, "Before"}, {8, "At fault"}}) {
+		if fault.Code != "P1234" || fault.Fields[0].ID != 21 || !reflect.DeepEqual(fault.Fields[0].Samples, []FaultSample{{Raw: 7, Text: "Before"}, {Raw: 8, Text: "At fault"}}) {
 			t.Fatal("incorrect fault samples")
 		}
 		var mapped struct {

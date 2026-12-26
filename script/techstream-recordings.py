@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import closing, contextmanager
+from functools import lru_cache
 import json
 from pathlib import Path
 import shutil
@@ -83,6 +84,7 @@ def annotate(db, event):
     resolve_profile(db, selector)
     model_id, region = selector["model_id"], selector["region"]
 
+    @lru_cache(maxsize=256)
     def lookup_modules(ecu):
         rows = db.execute(
             """SELECT DISTINCT module, ecu_file FROM catalog_menu_entry
@@ -97,6 +99,35 @@ def annotate(db, event):
 
     for report in event.get("operation_history") or []:
         report["module_candidates"] = lookup_modules(report["ecu"])
+
+    @lru_cache(maxsize=64)
+    def definitions_by_code(ecu_file, section):
+        index = {}
+        rows = db.execute(
+            """SELECT section, source_row, code_text, packed_value, name, detail_text
+               FROM diagnostic_code WHERE region=? AND ecu_file=? COLLATE NOCASE
+               AND section=? ORDER BY source_row""", (region, ecu_file, section))
+        for row in rows:
+            key = (row["code_text"], row["packed_value"] if section == 65 else None)
+            index.setdefault(key, []).append(dict(row))
+        return index
+
+    for report in event.get("fault_reports") or []:
+        report["module_candidates"] = lookup_modules(report["ecu"])
+        module = unique(report["module_candidates"])
+        if not module or not module["ecu_file"]:
+            continue
+        # Match the printed string exactly. The legacy list's numeric
+        # members have no verified correspondence to a packed code.
+        if report["kind"] == "DTCMon":
+            index = definitions_by_code(module["ecu_file"], 5)
+            for side in ("first_collection", "second_collection"):
+                for row in report[side]["codes"] or []:
+                    row["catalog_candidates"] = index.get((row["code"], None), [])
+        elif report["kind"] in ("DTCP5", "PreFFD"):
+            index = definitions_by_code(module["ecu_file"], 65)
+            for row in report.get("faults") or []:
+                row["catalog_candidates"] = index.get((row["code"], row["packed_code"]), [])
 
     for capture in event["captures"]:
         for system in capture["systems"]:
