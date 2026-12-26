@@ -155,6 +155,32 @@ func TestLocalMap(t *testing.T) {
 		}
 		t.Fatal("missing substituted engine field")
 	})
+	t.Run("Flags", func(t *testing.T) {
+		e, err := Parse(read("synthetic-dual-snapshot-flags.tse"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(e.Captures) != 2 {
+			t.Fatal("expected two captures")
+		}
+		for i, c := range e.Captures {
+			p, err := NewPlayback(&c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.Systems[0].ECU != []uint32{7, 42}[i] || len(c.Flags) != 2 {
+				t.Fatal("orientation or flags changed")
+			}
+			if i == 0 {
+				for flag, right := range []uint32{1017, 1064} {
+					f, err := p.Seek(0, flag)
+					if err != nil || f.Count != 6 || f.Rows[0].Sample.Tick != 1041 || f.Rows[2].Sample.Tick != right || f.Rows[3].Sample != nil {
+						t.Fatalf("flag %d: %+v, %v", flag, f, err)
+					}
+				}
+			}
+		}
+	})
 	t.Run("Dual", func(t *testing.T) {
 		data := read("synthetic-tundra-dual-session.tse")
 		event, err := Parse(data)

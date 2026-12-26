@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,6 +104,15 @@ type module struct {
 	offsets map[string]int
 }
 type limits struct{ samples, signals, systems int }
+
+// Read loads a single local event without accepting an unbounded stream.
+func Read(r io.Reader) (*Event, error) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxSize+1))
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
 
 func Parse(data []byte) (event *Event, err error) {
 	var context = "directory"

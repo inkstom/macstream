@@ -24,6 +24,12 @@ Hopper found 189 GFC export names in the file controller. In that image, the rou
 
 ## Offline recording reader
 
+In **Saved Data → Open .tse…**, select an event and choose a capture. **Play** advances through the recorded packet times. **Previous**, **Next** and the slider let you review a single step. Repeated ticks remain separate within a system. The table shows all definitions, including blank rows when a definition has no sample. Row numbers start at one. Packet numbers start at zero.
+
+**Jump to flag** looks up each ECU's latest packet at or before the marker. Outside its recording range an ECU keeps its prior position and the viewer shows a warning. At tick 1041 in the synthetic dual flag event, the two systems show ticks 1041 and 1017. The viewer preserves unsigned rollover for short captures. It rejects ambiguous spans of at least half a 32-bit clock and backwards jumps. The timer uses a 16 ms minimum between steps. This is a review tool, not a precision clock.
+
+Playback uses an in-memory event and independent cursors. Closing the viewer releases them. The original event, current vehicle profile and Saved Data library stay unchanged.
+
 Run from the repository root with Go 1.23 or newer. Keep output private. Recordings can contain personal labels and marker notes.
 
 ```sh
@@ -68,7 +74,7 @@ Numbers refer to the map's English contents entries unless marked JP. The last c
 | 27–29, 90–98, JP 32 | Updates, registration and protected key functions | Keep vendor licensing and security functions outside the implementation. Track update information separately. |
 | 33–36 | Vehicle connection, ECU menu and live tabs in the profile worker | Compare regional selectors, VIM behavior, capability caching and module order. |
 | 37–40, 78, 82–85, 87–88 | Generic diagnostics, fault states, storage and freeze frames | Compare per-module histories and permanent faults. No live clearing. |
-| 41–49 | Lists, dual lists, capture, triggers, save and graphing | Connect the reader to Saved Data, then compare visibility, editing, scaling and time alignment. |
+| 41–49 | Lists, dual lists, capture, triggers, save and graphing | Saved Data playback and flag seeks tested on synthetic files. Compare visibility, editing, graph scaling and live recording. |
 | 50–53, 55–56 | Fuel, recorded tests, monitors, utilities and customization | Compare supported menus and simulated replies per profile. A historical recording cannot verify control. |
 | 57–65 | History, charging, recorder, Health Check, timestamps, calibration, CAN, communication faults and predictive codes | Decode each remaining event section independently. Compare saved reports to their referenced ECU and field rows. |
 | 67–76 | Stored data, tree, management, merge, export, playback, compare, edit and append | Verify packet playback, units, duplicate labels, report comparison and edited file round trips. |

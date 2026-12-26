@@ -11,11 +11,7 @@ import (
 )
 
 func export(in io.Reader, out io.Writer) error {
-	data, err := io.ReadAll(io.LimitReader(in, tse.MaxSize+1))
-	if err != nil {
-		return err
-	}
-	e, err := tse.Parse(data)
+	e, err := tse.Read(in)
 	if err != nil {
 		return err
 	}

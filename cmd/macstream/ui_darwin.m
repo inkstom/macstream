@@ -1602,6 +1602,10 @@ static Dashboard *dashboard;
     }];
 }
 
+- (void)openRecording:(NSButton *)sender {
+    OpenRecording(self.window, sender);
+}
+
 - (void)buildSavedPage {
     self.sessionsTable = [NSTableView new];
     self.sessionsTable.style = NSTableViewStyleSourceList;
@@ -1637,7 +1641,9 @@ static Dashboard *dashboard;
     self.savedHint = Note(@"");
     NSStackView *body = Stack(NSUserInterfaceLayoutOrientationVertical, 10, @[]);
     FullWidth(body, Stack(NSUserInterfaceLayoutOrientationHorizontal, 8, @[
-        Label(@"Saved Data", 20, NSFontWeightSemibold, NSColor.labelColor), Spacer(), self.savedChangesOnly, self.savedShare
+        Label(@"Saved Data", 20, NSFontWeightSemibold, NSColor.labelColor), Spacer(),
+        [NSButton buttonWithTitle:@"Open .tse…" target:self action:@selector(openRecording:)],
+        self.savedChangesOnly, self.savedShare
     ]));
     FullWidth(body, self.savedHint);
     FullWidth(body, split);

@@ -91,7 +91,7 @@ Each input needs `addr`, `ddb` and `reads` keyed by four hex digits. A read has 
 
 ## Reverse-engineering findings
 
-The [offline Techstream recording reader](research/techstream-workflows.md) opens saved Data List, Drive Recorder and historical Active Test recordings from the command line. The workflow inventory lists the evidence and gaps for each area of the app.
+Use **Saved Data → Open .tse…** to play back saved Data List, Drive Recorder and historical Active Test recordings. Each ECU shows its own packet time and raw values. The [offline recording guide](research/techstream-workflows.md) covers playback, command-line export and the evidence for each area of the app.
 
 [Audit of 14 unresolved Techstream operation callers](research/techstream-callers.md)
 
