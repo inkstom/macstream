@@ -91,6 +91,8 @@ Each input needs `addr`, `ddb` and `reads` keyed by four hex digits. A read has 
 
 ## Reverse-engineering findings
 
+The [offline Techstream recording reader](research/techstream-workflows.md) opens saved Data List, Drive Recorder and historical Active Test recordings from the command line. The workflow inventory lists the evidence and gaps for each area of the app.
+
 [Audit of 14 unresolved Techstream operation callers](research/techstream-callers.md)
 
 - REA identified one x86 Windows setup executable in the supplied ZIP. ZIP SHA-256 `a6a3b96a6c3dd00aceafa76c0ca6c680261d2d056714d2463885054fc79da9ce`. REA inventory `ev_1ad21e91fc6a72ee327b62b390067e35e67d58b545d94517c94c8adcbbcf7060` and installer overview `ev_ac4ee2d903834a050a28d0ad0da92d22d1d25e319683d37248a45d08f55c5f74`.
